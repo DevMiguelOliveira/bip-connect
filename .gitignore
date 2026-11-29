@@ -1,0 +1,6 @@
+# Programas compilados (não precisam ir para o GitHub)
+*.exe
+
+# Segredos e senhas (NUNCA salvar no Git!)
+.env
+.env.*
