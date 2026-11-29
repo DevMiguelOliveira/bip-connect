@@ -1,35 +1,34 @@
 package main
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/DevMiguelOliveira/bip-connect/pkg/capture"
+	"github.com/DevMiguelOliveira/bip-connect/pkg/input"
+	"github.com/DevMiguelOliveira/bip-connect/pkg/protocol"
 	"github.com/gorilla/websocket"
 )
 
-// O "upgrader" é o porteiro que transforma uma visita normal do navegador
-// em uma ligação aberta (WebSocket).
 var upgrader = websocket.Upgrader{
-	// Permite conexões vindas de outros PCs na sua rede local (ex: seu notebook)
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
-// Uma paginazinha HTML bem simples só para visualizarmos o vídeo no navegador agora
 const paginaTesteHTML = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <title>BIP CONNECT — Teste ao Vivo</title>
+  <title>BIP CONNECT — Controle Remoto</title>
   <style>
-    body { margin: 0; background: #111; display: flex; justify-content: center; align-items: center; height: 100vh; }
-    img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    body { margin: 0; background: #111; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
+    img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: crosshair; user-select: none; }
   </style>
 </head>
 <body>
-  <img id="tela" alt="Aguardando vídeo..." />
+  <img id="tela" draggable="false" alt="Aguardando vídeo..." />
   <script>
     const img = document.getElementById("tela");
     const ws = new WebSocket("ws://" + location.host + "/ws");
@@ -39,10 +38,38 @@ const paginaTesteHTML = `<!DOCTYPE html>
     ws.onmessage = (evento) => {
       const novaUrl = URL.createObjectURL(evento.data);
       img.src = novaUrl;
-      // Limpa a foto antiga da memória do navegador para não travar o PC
       if (urlAnterior) URL.revokeObjectURL(urlAnterior);
       urlAnterior = novaUrl;
     };
+
+    // Transforma a posição do clique em porcentagem (0.0 até 1.0) em cima da imagem
+    function enviarMouse(tipo, e) {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const rect = img.getBoundingClientRect();
+      const x = (e.clientX - rect.left) / rect.width;
+      const y = (e.clientY - rect.top) / rect.height;
+      ws.send(JSON.stringify({ tipo, x, y }));
+    }
+
+    // Manda a posição no máximo a cada 30ms para não entupir a rede
+    let ultimoEnvio = 0;
+    img.addEventListener("mousemove", (e) => {
+      const agora = Date.now();
+      if (agora - ultimoEnvio > 30) {
+        ultimoEnvio = agora;
+        enviarMouse("mover", e);
+      }
+    });
+
+    // Captura clique esquerdo (0) e clique direito (2)
+    img.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      if (e.button === 0) enviarMouse("clicar_esquerdo", e);
+      if (e.button === 2) enviarMouse("clicar_direito", e);
+    });
+
+    // Impede abrir o menu do navegador quando você clica com o botão direito
+    img.addEventListener("contextmenu", (e) => e.preventDefault());
   </script>
 </body>
 </html>`
@@ -51,28 +78,23 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	// Rota 1: entrega a paginazinha de visualização
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(paginaTesteHTML))
 	})
 
-	// Rota 2: abre o "cano" WebSocket que envia 8 fotos por segundo
-	http.HandleFunc("/ws", transmitirTela)
+	http.HandleFunc("/ws", atenderSessao)
 
 	porta := ":8080"
-	slog.Info("BIP CONNECT transmitindo na rede local!",
-		"endereco_local", "http://localhost"+porta,
-	)
+	slog.Info("BIP CONNECT pronto com vídeo + mouse!", "endereco_local", "http://localhost"+porta)
 
-	// Inicia o servidor e fica escutando conexões
 	if err := http.ListenAndServe(porta, nil); err != nil {
 		slog.Error("erro ao iniciar servidor", "erro", err)
 		os.Exit(1)
 	}
 }
 
-func transmitirTela(w http.ResponseWriter, r *http.Request) {
+func atenderSessao(w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Error("falha ao abrir WebSocket", "erro", err)
@@ -82,21 +104,46 @@ func transmitirTela(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("técnico conectou!", "ip", r.RemoteAddr)
 
-	// Reloginho que bate a cada 125 milissegundos (1000 / 125 = 8 fotos por segundo)
+	// Chama o "ajudante" em paralelo (goroutine) só para escutar o mouse
+	go escutarMouse(conn)
+
+	// Enquanto isso, o braço principal envia 8 fotos por segundo
 	relogio := time.NewTicker(125 * time.Millisecond)
 	defer relogio.Stop()
 
 	for range relogio.C {
 		fotoBytes, err := capture.CapturarTelaJPEG(60)
 		if err != nil {
-			slog.Warn("falha ao capturar quadro", "erro", err)
 			continue
 		}
-
-		// Envia a foto em formato binário pelo cano aberto
 		if err := conn.WriteMessage(websocket.BinaryMessage, fotoBytes); err != nil {
 			slog.Info("técnico desconectou", "ip", r.RemoteAddr)
 			return
+		}
+	}
+}
+
+func escutarMouse(conn *websocket.Conn) {
+	for {
+		_, mensagem, err := conn.ReadMessage()
+		if err != nil {
+			return // A ligação caiu, então o ajudante encerra o turno
+		}
+
+		var ev protocol.EventoMouse
+		if err := json.Unmarshal(mensagem, &ev); err != nil {
+			continue
+		}
+
+		switch ev.Tipo {
+		case "mover":
+			input.MoverMouse(ev.X, ev.Y)
+		case "clicar_esquerdo":
+			input.MoverMouse(ev.X, ev.Y)
+			input.ClicarEsquerdo()
+		case "clicar_direito":
+			input.MoverMouse(ev.X, ev.Y)
+			input.ClicarDireito()
 		}
 	}
 }
