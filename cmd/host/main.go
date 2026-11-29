@@ -15,145 +15,147 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+const defaultSignalingURL = "wss://bip-connect-signal.bipconnect.workers.dev/ws"
+
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	// Permite mudar o nome da loja ou o endereço do Cupido pelo terminal no futuro
-	idLoja := flag.String("id", "loja-01", "Nome/ID desta loja na recepção")
-	urlCupido := flag.String("signal", "ws://localhost:8081/ws", "Endereço do servidor de sinalização")
+	hostID := flag.String("id", "loja-01", "Identificador único do endpoint no servidor de sinalização")
+	signalingURL := flag.String("signal", defaultSignalingURL, "URL WebSocket do servidor de sinalização")
 	flag.Parse()
 
-	// 1. Entra na recepção do Cupido mostrando o crachá da loja
-	endereco := *urlCupido + "?id=" + *idLoja
-	ws, _, err := websocket.DefaultDialer.Dial(endereco, nil)
+	endpoint := *signalingURL + "?id=" + *hostID
+	ws, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
 	if err != nil {
-		slog.Error("não consegui falar com o Cupido (ele está ligado?)", "endereco", endereco, "erro", err)
+		slog.Error("falha ao conectar ao servidor de sinalização", "url", endpoint, "erro", err)
 		os.Exit(1)
 	}
 	defer ws.Close()
 
-	slog.Info("loja conectada no Cupido, aguardando técnico...", "id", *idLoja)
+	slog.Info("agente conectado ao servidor de sinalização", "id", *hostID, "url", *signalingURL)
 
-	// Cadeado para evitar que dois ajudantes escrevam no WebSocket no mesmo milissegundo
-	var travaEnvio sync.Mutex
-	enviarSinal := func(para, tipo string, dados any) {
-		raw, err := json.Marshal(dados)
+	// Serializa escritas concorrentes no WebSocket (gorilla/websocket não é thread-safe para escrita).
+	var writeMu sync.Mutex
+	sendSignal := func(to, msgType string, data any) {
+		raw, err := json.Marshal(data)
 		if err != nil {
+			slog.Warn("falha ao serializar payload de sinalização", "tipo", msgType, "erro", err)
 			return
 		}
 		msg := protocol.MensagemSinal{
-			De:    *idLoja,
-			Para:  para,
-			Tipo:  tipo,
+			De:    *hostID,
+			Para:  to,
+			Tipo:  msgType,
 			Dados: raw,
 		}
-		travaEnvio.Lock()
-		defer travaEnvio.Unlock()
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		if err := ws.WriteJSON(msg); err != nil {
-			slog.Warn("falha ao enviar bilhete ao Cupido", "tipo", tipo, "erro", err)
+			slog.Warn("falha ao enviar mensagem de sinalização", "tipo", msgType, "erro", err)
 		}
 	}
 
 	var pc *webrtc.PeerConnection
 
-	// 2. Fica escutando bilhetes que chegam do Cupido
 	for {
 		_, msgBytes, err := ws.ReadMessage()
 		if err != nil {
-			slog.Warn("conexão com o Cupido foi encerrada", "erro", err)
+			slog.Warn("conexão com o servidor de sinalização encerrada", "erro", err)
 			return
 		}
 
 		var msg protocol.MensagemSinal
 		if err := json.Unmarshal(msgBytes, &msg); err != nil {
+			slog.Warn("mensagem de sinalização malformada", "erro", err)
 			continue
 		}
 
 		switch msg.Tipo {
 		case "offer":
-			// Um técnico bateu na porta querendo conectar!
-			slog.Info("recebi pedido de conexão WebRTC", "tecnico", msg.De)
+			slog.Info("oferta SDP recebida", "origem", msg.De)
 
 			if pc != nil {
-				pc.Close()
+				_ = pc.Close()
 			}
 
-			// Cria o motor WebRTC usando servidores STUN gratuitos (os "espelhos")
 			config := webrtc.Configuration{
 				ICEServers: []webrtc.ICEServer{
-					{URLs: []string{
-						"stun:stun.cloudflare.com:3478",
-						"stun:stun.l.google.com:19302",
-					}},
+					{
+						URLs: []string{
+							"stun:stun.cloudflare.com:3478",
+							"stun:stun.l.google.com:19302",
+						},
+					},
 				},
 			}
 
-			novoPC, err := webrtc.NewPeerConnection(config)
+			newPC, err := webrtc.NewPeerConnection(config)
 			if err != nil {
-				slog.Error("erro ao criar PeerConnection", "erro", err)
+				slog.Error("falha ao inicializar PeerConnection", "erro", err)
 				continue
 			}
-			pc = novoPC
-			tecnicoID := msg.De
+			pc = newPC
+			peerID := msg.De
 
-			// Toda vez que descobrirmos um caminho de rede (candidato ICE), mandamos pro técnico
+			// Encaminha candidatos ICE via trickle ICE assim que são coletados.
 			pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 				if c == nil {
 					return
 				}
-				enviarSinal(tecnicoID, "ice", c.ToJSON())
+				sendSignal(peerID, "ice", c.ToJSON())
 			})
 
-			// Mostra no log quando o túnel fechar e QUAL caminho venceu (LAN, P2P ou Relay)
-			pc.OnConnectionStateChange(func(estado webrtc.PeerConnectionState) {
-				slog.Info("estado do túnel WebRTC mudou", "estado", estado.String())
-				if estado == webrtc.PeerConnectionStateConnected {
+			// Registra transições de estado e o par de candidatos selecionado após a negociação ICE.
+			pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+				slog.Info("estado da conexão WebRTC alterado", "estado", state.String())
+				if state == webrtc.PeerConnectionStateConnected {
 					if sctp := pc.SCTP(); sctp != nil && sctp.Transport() != nil && sctp.Transport().ICETransport() != nil {
-						if par, err := sctp.Transport().ICETransport().GetSelectedCandidatePair(); err == nil && par != nil {
-							slog.Info("rota vencedora escolhida!",
-								"local", par.Local.Typ.String(),
-								"remoto", par.Remote.Typ.String(),
+						if pair, err := sctp.Transport().ICETransport().GetSelectedCandidatePair(); err == nil && pair != nil {
+							slog.Info("par ICE selecionado",
+								"local_tipo", pair.Local.Typ.String(),
+								"local_addr", pair.Local.Address,
+								"remoto_tipo", pair.Remote.Typ.String(),
+								"remoto_addr", pair.Remote.Address,
 							)
 						}
 					}
 				}
 			})
 
-			// Escuta os dois canais separados ("tela" e "input") que o técnico vai abrir
 			pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-				slog.Info("canal de dados recebido", "canal", dc.Label())
+				slog.Info("DataChannel recebido", "label", dc.Label())
 
 				if dc.Label() == "tela" {
-					parar := make(chan struct{})
-					var fecharUmaVez sync.Once
+					stopCh := make(chan struct{})
+					var closeOnce sync.Once
 					dc.OnClose(func() {
-						fecharUmaVez.Do(func() { close(parar) })
+						closeOnce.Do(func() { close(stopCh) })
 					})
 
 					dc.OnOpen(func() {
-						slog.Info("transmitindo tela pelo túnel criptografado WebRTC!")
+						slog.Info("streaming de tela iniciado sobre WebRTC")
 						go func() {
-							relogio := time.NewTicker(125 * time.Millisecond)
-							defer relogio.Stop()
+							ticker := time.NewTicker(125 * time.Millisecond)
+							defer ticker.Stop()
 
 							for {
 								select {
-								case <-parar:
+								case <-stopCh:
 									return
-								case <-relogio.C:
-									foto, err := capture.CapturarTelaJPEG(45)
+								case <-ticker.C:
+									frame, err := capture.CapturarTelaJPEG(45)
 									if err != nil {
 										continue
 									}
-									// Segurança contra o limite de 256 KB por mensagem no navegador
-									if len(foto) > 200*1024 {
-										foto, err = capture.CapturarTelaJPEG(25)
+									// Reduz a qualidade caso o frame exceda o limite seguro de mensagem SCTP em navegadores (~256 KiB).
+									if len(frame) > 200*1024 {
+										frame, err = capture.CapturarTelaJPEG(25)
 										if err != nil {
 											continue
 										}
 									}
-									if err := dc.Send(foto); err != nil {
+									if err := dc.Send(frame); err != nil {
 										return
 									}
 								}
@@ -184,39 +186,39 @@ func main() {
 				}
 			})
 
-			// Lê a oferta do técnico e devolve a nossa resposta ("answer")
-			var oferta webrtc.SessionDescription
-			if err := json.Unmarshal(msg.Dados, &oferta); err != nil {
+			var offer webrtc.SessionDescription
+			if err := json.Unmarshal(msg.Dados, &offer); err != nil {
 				slog.Warn("oferta SDP inválida", "erro", err)
 				continue
 			}
-			if err := pc.SetRemoteDescription(oferta); err != nil {
-				slog.Error("falha ao aplicar oferta", "erro", err)
+			if err := pc.SetRemoteDescription(offer); err != nil {
+				slog.Error("falha ao aplicar RemoteDescription", "erro", err)
 				continue
 			}
 
-			resposta, err := pc.CreateAnswer(nil)
+			answer, err := pc.CreateAnswer(nil)
 			if err != nil {
-				slog.Error("falha ao criar resposta", "erro", err)
+				slog.Error("falha ao criar resposta SDP", "erro", err)
 				continue
 			}
-			if err := pc.SetLocalDescription(resposta); err != nil {
-				slog.Error("falha ao definir resposta local", "erro", err)
+			if err := pc.SetLocalDescription(answer); err != nil {
+				slog.Error("falha ao definir LocalDescription", "erro", err)
 				continue
 			}
 
-			enviarSinal(tecnicoID, "answer", resposta)
+			sendSignal(peerID, "answer", answer)
 
 		case "ice":
-			// Recebe um endereço de rede do técnico e entrega pro motor WebRTC testar
 			if pc == nil {
 				continue
 			}
-			var candidato webrtc.ICECandidateInit
-			if err := json.Unmarshal(msg.Dados, &candidato); err != nil {
+			var candidate webrtc.ICECandidateInit
+			if err := json.Unmarshal(msg.Dados, &candidate); err != nil {
 				continue
 			}
-			_ = pc.AddICECandidate(candidato)
+			if err := pc.AddICECandidate(candidate); err != nil {
+				slog.Warn("falha ao adicionar candidato ICE remoto", "erro", err)
+			}
 		}
 	}
 }
