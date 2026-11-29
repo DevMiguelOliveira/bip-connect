@@ -15,8 +15,8 @@ const controllerHTML = `<!DOCTYPE html>
   <style>
     * { box-sizing: border-box; font-family: system-ui, sans-serif; }
     body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-    header { display: flex; gap: 10px; align-items: center; padding: 10px 16px; background: #1e293b; border-bottom: 1px solid #334155; }
-    input { padding: 6px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+    header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 16px; background: #1e293b; border-bottom: 1px solid #334155; font-size: 13px; }
+    input[type="text"], input[type="password"] { padding: 6px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; }
     button { padding: 7px 14px; border-radius: 6px; border: none; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
     button:hover { background: #1d4ed8; }
     #status { margin-left: auto; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: #334155; }
@@ -27,8 +27,10 @@ const controllerHTML = `<!DOCTYPE html>
 <body>
   <header>
     <strong>BIP CONNECT</strong>
-    <label>Host ID: <input id="hostId" value="loja-01" size="12" /></label>
-    <label>Signaling: <input id="signalingUrl" value="wss://bip-connect-signal.bipconnect.workers.dev/ws" size="46" /></label>
+    <label>Host ID: <input type="text" id="hostId" value="loja-01" size="10" /></label>
+    <label>Signaling: <input type="text" id="signalingUrl" value="wss://bip-connect-signal.bipconnect.workers.dev/ws" size="42" /></label>
+    <label>Token: <input type="password" id="authToken" placeholder="SIGNAL_AUTH_TOKEN" size="16" /></label>
+    <label><input type="checkbox" id="forceRelay" /> Forçar TURN</label>
     <button id="btnConnect">Conectar</button>
     <span id="status">Desconectado</span>
   </header>
@@ -41,6 +43,8 @@ const controllerHTML = `<!DOCTYPE html>
     const statusEl = document.getElementById("status");
     const hostInput = document.getElementById("hostId");
     const signalingInput = document.getElementById("signalingUrl");
+    const tokenInput = document.getElementById("authToken");
+    const forceRelayInput = document.getElementById("forceRelay");
     const btnConnect = document.getElementById("btnConnect");
 
     let ws = null;
@@ -53,7 +57,26 @@ const controllerHTML = `<!DOCTYPE html>
       statusEl.style.background = color;
     }
 
-    // Consulta a API RTCPeerConnection.getStats() para identificar o tipo de rota ICE ativa.
+    function deriveIceEndpoint(wsUrl) {
+      return wsUrl
+        .replace(/^wss:\/\//, "https://")
+        .replace(/^ws:\/\//, "http://")
+        .replace(/\/ws$/, "") + "/ice-servers";
+    }
+
+    // Obtém credenciais TURN efêmeras no Worker antes de abrir a PeerConnection.
+    async function loadIceServers(wsUrl, token) {
+      const endpoint = deriveIceEndpoint(wsUrl);
+      const headers = token ? { Authorization: "Bearer " + token } : {};
+      const resp = await fetch(endpoint, { headers });
+      if (!resp.ok) {
+        throw new Error("HTTP " + resp.status + " ao obter servidores ICE");
+      }
+      const data = await resp.json();
+      return data.iceServers || [];
+    }
+
+    // Consulta RTCPeerConnection.getStats() para identificar o tipo de rota ICE ativa.
     async function reportSelectedRoute(peerConn) {
       try {
         const stats = await peerConn.getStats();
@@ -90,24 +113,36 @@ const controllerHTML = `<!DOCTYPE html>
       if (ws) ws.close();
 
       const targetHost = hostInput.value.trim();
+      const wsUrl = signalingInput.value.trim();
+      const token = tokenInput.value.trim();
       const controllerId = "ctrl-" + Math.floor(Math.random() * 9000 + 1000);
       const pendingIce = [];
 
+      let iceServers;
+      try {
+        setStatus("Obtendo credenciais ICE/TURN...", "#b45309");
+        iceServers = await loadIceServers(wsUrl, token);
+      } catch (err) {
+        setStatus("Falha ICE: " + err.message, "#b91c1c");
+        return;
+      }
+
       setStatus("Conectando à sinalização...", "#b45309");
-      ws = new WebSocket(signalingInput.value.trim() + "?id=" + controllerId);
+      ws = new WebSocket(wsUrl + "?id=" + controllerId);
 
       ws.onerror = () => setStatus("Erro na sinalização", "#b91c1c");
 
       ws.onopen = async () => {
         setStatus("Negociando ICE/DTLS...", "#b45309");
 
-        pc = new RTCPeerConnection({
-          iceServers: [
-            { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }
-          ]
-        });
+        // Quando forceRelay está ativo, restringe a negociação a candidatos TURN para validar o fallback.
+        const rtcConfig = {
+          iceServers,
+          iceTransportPolicy: forceRelayInput.checked ? "relay" : "all"
+        };
 
-        // Canal dedicado à recepção de frames JPEG enviados pelo host.
+        pc = new RTCPeerConnection(rtcConfig);
+
         const dcScreen = pc.createDataChannel("tela");
         dcScreen.binaryType = "arraybuffer";
         dcScreen.onmessage = (ev) => {
@@ -118,7 +153,6 @@ const controllerHTML = `<!DOCTYPE html>
           previousObjectUrl = nextUrl;
         };
 
-        // Canal dedicado ao envio de eventos de mouse e teclado.
         dcInput = pc.createDataChannel("input");
 
         pc.onconnectionstatechange = () => {
@@ -156,7 +190,6 @@ const controllerHTML = `<!DOCTYPE html>
         const msg = JSON.parse(ev.data);
         if (msg.tipo === "answer") {
           await pc.setRemoteDescription(msg.dados);
-          // Processa candidatos ICE recebidos antes da aplicação da RemoteDescription.
           while (pendingIce.length > 0) {
             await pc.addIceCandidate(pendingIce.shift());
           }

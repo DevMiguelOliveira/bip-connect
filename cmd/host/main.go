@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"flag"
 	"log/slog"
+	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +19,83 @@ import (
 
 const defaultSignalingURL = "wss://bip-connect-signal.bipconnect.workers.dev/ws"
 
+type iceServerDTO struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username,omitempty"`
+	Credential string   `json:"credential,omitempty"`
+}
+
+type iceServersResponse struct {
+	ICEServers []iceServerDTO `json:"iceServers"`
+}
+
+func defaultICEServers() []webrtc.ICEServer {
+	return []webrtc.ICEServer{
+		{
+			URLs: []string{
+				"stun:stun.cloudflare.com:3478",
+				"stun:stun.l.google.com:19302",
+			},
+		},
+	}
+}
+
+// Converte a URL WebSocket de sinalização para o endpoint HTTP de geração de credenciais ICE.
+func deriveICEServersURL(signalingWSURL string) string {
+	httpURL := strings.Replace(signalingWSURL, "wss://", "https://", 1)
+	httpURL = strings.Replace(httpURL, "ws://", "http://", 1)
+	httpURL = strings.TrimSuffix(httpURL, "/ws")
+	return httpURL + "/ice-servers"
+}
+
+// Busca servidores STUN e credenciais TURN efêmeras no backend; recorre a STUN público em caso de falha.
+func fetchICEServers(signalingWSURL, authToken string) []webrtc.ICEServer {
+	endpoint := deriveICEServersURL(signalingWSURL)
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		slog.Warn("falha ao montar requisição de servidores ICE", "erro", err)
+		return defaultICEServers()
+	}
+	if authToken != "" {
+		req.Header.Set("Authorization", "Bearer "+authToken)
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Warn("falha ao consultar endpoint de servidores ICE; usando fallback STUN", "erro", err)
+		return defaultICEServers()
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		slog.Warn("endpoint de servidores ICE retornou status inesperado; usando fallback STUN", "status", resp.StatusCode)
+		return defaultICEServers()
+	}
+
+	var payload iceServersResponse
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil || len(payload.ICEServers) == 0 {
+		slog.Warn("falha ao decodificar resposta ICE; usando fallback STUN", "erro", err)
+		return defaultICEServers()
+	}
+
+	servers := make([]webrtc.ICEServer, 0, len(payload.ICEServers))
+	for _, s := range payload.ICEServers {
+		srv := webrtc.ICEServer{
+			URLs:       s.URLs,
+			Username:   s.Username,
+			Credential: s.Credential,
+		}
+		if s.Credential != "" {
+			srv.CredentialType = webrtc.ICECredentialTypePassword
+		}
+		servers = append(servers, srv)
+	}
+
+	slog.Info("servidores ICE/TURN efêmeros carregados", "quantidade", len(servers))
+	return servers
+}
+
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
@@ -24,6 +103,9 @@ func main() {
 	hostID := flag.String("id", "loja-01", "Identificador único do endpoint no servidor de sinalização")
 	signalingURL := flag.String("signal", defaultSignalingURL, "URL WebSocket do servidor de sinalização")
 	flag.Parse()
+
+	// Token lido exclusivamente de variável de ambiente para evitar segredos em código ou histórico de comandos.
+	authToken := os.Getenv("BIP_AUTH_TOKEN")
 
 	endpoint := *signalingURL + "?id=" + *hostID
 	ws, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
@@ -80,14 +162,7 @@ func main() {
 			}
 
 			config := webrtc.Configuration{
-				ICEServers: []webrtc.ICEServer{
-					{
-						URLs: []string{
-							"stun:stun.cloudflare.com:3478",
-							"stun:stun.l.google.com:19302",
-						},
-					},
-				},
+				ICEServers: fetchICEServers(*signalingURL, authToken),
 			}
 
 			newPC, err := webrtc.NewPeerConnection(config)
@@ -98,7 +173,6 @@ func main() {
 			pc = newPC
 			peerID := msg.De
 
-			// Encaminha candidatos ICE via trickle ICE assim que são coletados.
 			pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 				if c == nil {
 					return
@@ -106,7 +180,6 @@ func main() {
 				sendSignal(peerID, "ice", c.ToJSON())
 			})
 
-			// Registra transições de estado e o par de candidatos selecionado após a negociação ICE.
 			pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 				slog.Info("estado da conexão WebRTC alterado", "estado", state.String())
 				if state == webrtc.PeerConnectionStateConnected {
