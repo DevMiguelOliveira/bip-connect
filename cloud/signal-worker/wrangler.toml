@@ -1,0 +1,13 @@
+name = "bip-connect-signal"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Binding do Durable Object responsável pelo roteamento de sinalização WebRTC
+[[durable_objects.bindings]]
+name = "SIGNALING"
+class_name = "SignalingRoom"
+
+# Habilita backend SQLite para o Durable Object (necessário no plano gratuito)
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalingRoom"]

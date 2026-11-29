@@ -4,3 +4,7 @@
 # Segredos e senhas (NUNCA salvar no Git!)
 .env
 .env.*
+
+# Artefatos locais do Cloudflare Wrangler e Node.js
+.wrangler/
+node_modules/
