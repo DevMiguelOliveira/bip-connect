@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -425,10 +426,18 @@ func (a *hostAgent) attachScreenChannel(ctx context.Context, dc *webrtc.DataChan
 
 	dc.OnClose(stop)
 	dc.OnOpen(func() {
-		slog.Info("streaming de tela iniciado sobre WebRTC")
 		go func() {
-			ticker := time.NewTicker(125 * time.Millisecond)
-			defer ticker.Stop()
+			// Fixa a goroutine na mesma thread de SO para estabilidade do contexto COM/DXGI.
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+
+			capturer := capture.NewScreenCapturer()
+			defer capturer.Close()
+
+			slog.Info("streaming de tela iniciado sobre WebRTC", "backend", capturer.Backend())
+
+			const minFrameInterval = 33 * time.Millisecond // Teto de ~30 FPS
+			const acquireTimeoutMs = 50
 
 			for {
 				select {
@@ -436,24 +445,32 @@ func (a *hostAgent) attachScreenChannel(ctx context.Context, dc *webrtc.DataChan
 					return
 				case <-stopCh:
 					return
-				case <-ticker.C:
-					// Aplica backpressure descartando o frame se o buffer SCTP acumular acima de 1 MiB.
-					if dc.BufferedAmount() > 1024*1024 {
-						continue
-					}
-					frame, err := capture.CapturarTelaJPEG(45)
-					if err != nil {
-						continue
-					}
-					if len(frame) > 200*1024 {
-						frame, err = capture.CapturarTelaJPEG(25)
-						if err != nil {
-							continue
-						}
-					}
-					if err := dc.Send(frame); err != nil {
-						return
-					}
+				default:
+				}
+
+				// Aplica backpressure descartando capturas enquanto a fila SCTP estiver acima de 1 MiB.
+				if dc.BufferedAmount() > 1024*1024 {
+					time.Sleep(25 * time.Millisecond)
+					continue
+				}
+
+				frameStart := time.Now()
+				frame, changed, err := capturer.CaptureJPEG(55, acquireTimeoutMs)
+				if err != nil {
+					slog.Warn("erro ao capturar quadro", "erro", err)
+					time.Sleep(100 * time.Millisecond)
+					continue
+				}
+				if !changed {
+					continue
+				}
+
+				if err := dc.Send(frame); err != nil {
+					return
+				}
+
+				if elapsed := time.Since(frameStart); elapsed < minFrameInterval {
+					time.Sleep(minFrameInterval - elapsed)
 				}
 			}
 		}()
