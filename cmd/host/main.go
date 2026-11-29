@@ -70,6 +70,13 @@ const paginaTesteHTML = `<!DOCTYPE html>
 
     // Impede abrir o menu do navegador quando você clica com o botão direito
     img.addEventListener("contextmenu", (e) => e.preventDefault());
+	
+	// Captura qualquer tecla digitada no navegador e manda pro PC remoto
+    window.addEventListener("keydown", (e) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      e.preventDefault();
+      ws.send(JSON.stringify({ tipo: "tecla", tecla: e.key }));
+    });
   </script>
 </body>
 </html>`
@@ -130,7 +137,7 @@ func escutarMouse(conn *websocket.Conn) {
 			return // A ligação caiu, então o ajudante encerra o turno
 		}
 
-		var ev protocol.EventoMouse
+		var ev protocol.EventoInput
 		if err := json.Unmarshal(mensagem, &ev); err != nil {
 			continue
 		}
@@ -144,6 +151,8 @@ func escutarMouse(conn *websocket.Conn) {
 		case "clicar_direito":
 			input.MoverMouse(ev.X, ev.Y)
 			input.ClicarDireito()
+		case "tecla":
+			input.DigitarTecla(ev.Tecla)
 		}
 	}
 }

@@ -65,3 +65,58 @@ func ClicarDireito() {
 	enviarEvento(mouseInput{dwFlags: mouseEventRightDown})
 	enviarEvento(mouseInput{dwFlags: mouseEventRightUp})
 }
+
+const (
+	inputKeyboard      = 1
+	keyEventKeyUp      = 0x0002
+	keyEventUnicode    = 0x0004
+)
+
+type keybdInput struct {
+	wVk         uint16
+	wScan       uint16
+	dwFlags     uint32
+	time        uint32
+	dwExtraInfo uintptr
+	pad         [8]byte // Mantém o mesmo tamanho (40 bytes) que o Windows exige em 64-bit
+}
+
+type keybdEvent struct {
+	inputType uint32
+	ki        keybdInput
+}
+
+func enviarTecla(ki keybdInput) {
+	ev := keybdEvent{inputType: inputKeyboard, ki: ki}
+	procSendInput.Call(1, uintptr(unsafe.Pointer(&ev)), unsafe.Sizeof(ev))
+}
+
+// DigitarTecla aperta e solta uma tecla especial ou uma letra/acento (Unicode).
+func DigitarTecla(tecla string) {
+	// 1. Teclas especiais mais usadas no suporte
+	teclasEspeciais := map[string]uint16{
+		"Enter":     0x0D,
+		"Backspace": 0x08,
+		"Tab":       0x09,
+		"Escape":    0x1B,
+		"Delete":    0x2E,
+		"ArrowUp":   0x26,
+		"ArrowDown": 0x28,
+		"ArrowLeft": 0x25,
+		"ArrowRight": 0x27,
+	}
+
+	if codigo, ok := teclasEspeciais[tecla]; ok {
+		enviarTecla(keybdInput{wVk: codigo})
+		enviarTecla(keybdInput{wVk: codigo, dwFlags: keyEventKeyUp})
+		return
+	}
+
+	// 2. Se for 1 caractere normal (letra, número, espaço, acento como "ç" ou "ã")
+	runes := []rune(tecla)
+	if len(runes) == 1 {
+		caractere := uint16(runes[0])
+		enviarTecla(keybdInput{wScan: caractere, dwFlags: keyEventUnicode})
+		enviarTecla(keybdInput{wScan: caractere, dwFlags: keyEventUnicode | keyEventKeyUp})
+	}
+}
