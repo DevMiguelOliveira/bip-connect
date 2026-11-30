@@ -14,6 +14,9 @@ func main() {
 	app := application.New(application.Options{
 		Name:        "Bip Connect Admin",
 		Description: "Painel de suporte remoto corporativo — Bip Connect",
+		Services: []application.Service{
+			application.NewService(NewAdminService()),
+		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
