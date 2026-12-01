@@ -29,7 +29,7 @@ const controllerHTML = `<!DOCTYPE html>
     <strong>BIP CONNECT</strong>
     <label>Host ID: <input type="text" id="hostId" value="loja-01" size="10" /></label>
     <label>Signaling: <input type="text" id="signalingUrl" value="wss://bip-connect-signal.bipconnect.workers.dev/ws" size="42" /></label>
-    <label>Token: <input type="password" id="authToken" placeholder="SIGNAL_AUTH_TOKEN" size="16" /></label>
+    <label>Token: <input type="password" id="authToken" placeholder="SIGNAL_CONTROLLER_AUTH_TOKEN" size="16" /></label>
     <label><input type="checkbox" id="forceRelay" /> Forçar TURN</label>
     <button id="btnConnect">Conectar</button>
     <span id="status">Desconectado</span>
@@ -62,6 +62,33 @@ const controllerHTML = `<!DOCTYPE html>
         .replace(/^wss:\/\//, "https://")
         .replace(/^ws:\/\//, "http://")
         .replace(/\/ws$/, "") + "/ice-servers";
+    }
+
+    function deriveWebSocketTicketEndpoint(wsUrl) {
+      return wsUrl
+        .replace(/^wss:\/\//, "https://")
+        .replace(/^ws:\/\//, "http://")
+        .replace(/\/ws$/, "") + "/ws-tickets";
+    }
+
+    async function createWebSocketTicket(wsUrl, token, controllerId, targetHost) {
+      const endpoint = deriveWebSocketTicketEndpoint(wsUrl);
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ controllerId, hostId: targetHost })
+      });
+      if (!resp.ok) {
+        throw new Error("HTTP " + resp.status + " ao solicitar ticket WebSocket");
+      }
+      const data = await resp.json();
+      if (!data.ticket) {
+        throw new Error("Resposta sem ticket WebSocket");
+      }
+      return data.ticket;
     }
 
     // Obtém credenciais TURN efêmeras no Worker antes de abrir a PeerConnection.
@@ -127,8 +154,23 @@ const controllerHTML = `<!DOCTYPE html>
         return;
       }
 
+      let ticket;
+      try {
+        setStatus("Solicitando ticket WebSocket...", "#b45309");
+        ticket = await createWebSocketTicket(wsUrl, token, controllerId, targetHost);
+      } catch (err) {
+        setStatus("Falha ticket: " + err.message, "#b91c1c");
+        return;
+      }
+
       setStatus("Conectando à sinalização...", "#b45309");
-      ws = new WebSocket(wsUrl + "?id=" + controllerId);
+      const ticketQuery = new URLSearchParams({
+        id: controllerId,
+        role: "controller",
+        host_id: targetHost,
+        ticket
+      });
+      ws = new WebSocket(wsUrl + "?" + ticketQuery.toString());
 
       ws.onerror = () => setStatus("Erro na sinalização", "#b91c1c");
 
