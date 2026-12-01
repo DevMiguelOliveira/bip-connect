@@ -9,6 +9,8 @@ export {
 export type {
     AdminConfig,
     AuditLog,
+    HostEnrollment,
     HostInfo,
-    ICEServerDTO
+    ICEServerDTO,
+    ManagedHost
 } from "./models.js";

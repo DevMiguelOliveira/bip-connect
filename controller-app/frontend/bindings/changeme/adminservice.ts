@@ -14,6 +14,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function CreateHostEnrollment(hostID: string, hostname: string): $CancellablePromise<$models.HostEnrollment> {
+    return $Call.ByID(2489648616, hostID, hostname);
+}
+
 /**
  * GetConfig retorna a URL base ativa e indica se BIP_AUTH_TOKEN está configurado.
  */
@@ -29,6 +33,13 @@ export function GetICEServers(): $CancellablePromise<$models.ICEServerDTO[] | nu
 }
 
 /**
+ * GetSignalingURL solicita um ticket temporário e monta a URL WebSocket do controller para um host.
+ */
+export function GetSignalingURL(controllerID: string, hostID: string): $CancellablePromise<string> {
+    return $Call.ByID(2799820363, controllerID, hostID);
+}
+
+/**
  * ListAuditLogs consulta o histórico persistente de sessões em /audit.
  */
 export function ListAuditLogs(): $CancellablePromise<$models.AuditLog[] | null> {
@@ -40,6 +51,14 @@ export function ListAuditLogs(): $CancellablePromise<$models.AuditLog[] | null> 
  */
 export function ListHosts(): $CancellablePromise<$models.HostInfo[] | null> {
     return $Call.ByID(3703229241);
+}
+
+export function ListManagedHosts(): $CancellablePromise<$models.ManagedHost[] | null> {
+    return $Call.ByID(3905896314);
+}
+
+export function RevokeHost(hostID: string): $CancellablePromise<void> {
+    return $Call.ByID(3178071114, hostID);
 }
 
 /**

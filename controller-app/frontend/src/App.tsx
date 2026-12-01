@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AdminService } from "../bindings/changeme";
-import type { AuditLog, HostInfo } from "../bindings/changeme/models";
+import type { AuditLog, HostInfo, ManagedHost } from "../bindings/changeme/models";
+import RemoteSessionTab from "./components/RemoteSessionTab";
 
-type ActiveTab = "hosts" | "audit";
+type ActiveTab = "hosts" | "audit" | `session:${string}`;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("hosts");
+  const [openSessions, setOpenSessions] = useState<HostInfo[]>([]);
   const [hosts, setHosts] = useState<HostInfo[]>([]);
+  const [managedHosts, setManagedHosts] = useState<ManagedHost[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
@@ -14,6 +17,24 @@ export default function App() {
   const [hasToken, setHasToken] = useState(true);
   const [tokenInput, setTokenInput] = useState("");
   const [lastUpdated, setLastUpdated] = useState<string>("");
+  const [showEnrollment, setShowEnrollment] = useState(false);
+  const [enrollmentHostId, setEnrollmentHostId] = useState("");
+  const [enrollmentHostname, setEnrollmentHostname] = useState("");
+  const [enrollmentCode, setEnrollmentCode] = useState("");
+  const [enrollmentExpiresAt, setEnrollmentExpiresAt] = useState("");
+  const [enrollmentError, setEnrollmentError] = useState<string | null>(null);
+
+  const handleOpenSession = (host: HostInfo) => {
+    setOpenSessions((prev) =>
+      prev.some((s) => s.id === host.id) ? prev : [...prev, host]
+    );
+    setActiveTab(`session:${host.id}`);
+  };
+
+  const handleCloseSession = (hostId: string) => {
+    setOpenSessions((prev) => prev.filter((s) => s.id !== hostId));
+    setActiveTab((curr) => (curr === `session:${hostId}` ? "hosts" : curr));
+  };
 
   const refreshData = useCallback(async () => {
     setLoading(true);
@@ -26,15 +47,21 @@ export default function App() {
         return;
       }
 
-      const [hostList, logList] = await Promise.all([
+      const [hostList, logList, managedHostList] = await Promise.all([
         AdminService.ListHosts(),
         AdminService.ListAuditLogs(),
+        AdminService.ListManagedHosts(),
       ]);
       setHosts(hostList ?? []);
       setAuditLogs(logList ?? []);
+      setManagedHosts(managedHostList ?? []);
       setLastUpdated(new Date().toLocaleTimeString("pt-BR"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      if (message.includes("HTTP 401")) {
+        setHasToken(false);
+      }
     } finally {
       setLoading(false);
     }
@@ -51,6 +78,49 @@ export default function App() {
     await AdminService.SetAuthToken(tokenInput.trim());
     setTokenInput("");
     await refreshData();
+  };
+
+  const handleCreateEnrollment = async () => {
+    setEnrollmentError(null);
+    setEnrollmentCode("");
+    if (!enrollmentHostId.trim()) {
+      setEnrollmentError("Informe um ID único para o host.");
+      return;
+    }
+
+    try {
+      const enrollment = await AdminService.CreateHostEnrollment(
+        enrollmentHostId.trim(),
+        enrollmentHostname.trim()
+      );
+      setEnrollmentCode(enrollment.code);
+      setEnrollmentExpiresAt(
+        new Date(enrollment.expiresAt).toLocaleTimeString("pt-BR")
+      );
+    } catch (err) {
+      setEnrollmentError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCopyEnrollmentCode = async () => {
+    if (!enrollmentCode) return;
+    try {
+      await navigator.clipboard.writeText(enrollmentCode);
+    } catch {
+      setEnrollmentError("Não foi possível copiar. Selecione e copie o código manualmente.");
+    }
+  };
+
+  const handleRevokeHost = async (host: ManagedHost) => {
+    if (host.status === "revoked") return;
+    if (!window.confirm(`Revogar o acesso de ${host.id}? O host será desconectado.`)) return;
+
+    try {
+      await AdminService.RevokeHost(host.id);
+      await refreshData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   // Filtra lojas por ID ou hostname para escalar com fluidez em 1.000+ endpoints.
@@ -90,7 +160,7 @@ export default function App() {
           <strong style={{ fontSize: 18, letterSpacing: "-0.02em" }}>
             Bip Connect Admin
           </strong>
-          <nav style={{ display: "flex", gap: 8 }}>
+          <nav style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               onClick={() => setActiveTab("hosts")}
               style={navButtonStyle(activeTab === "hosts")}
@@ -103,6 +173,18 @@ export default function App() {
             >
               Auditoria ({auditLogs.length})
             </button>
+            {openSessions.map((session) => {
+              const tabKey: ActiveTab = `session:${session.id}`;
+              return (
+                <button
+                  key={session.id}
+                  onClick={() => setActiveTab(tabKey)}
+                  style={navButtonStyle(activeTab === tabKey)}
+                >
+                  🖥 {session.id}
+                </button>
+              );
+            })}
           </nav>
         </div>
 
@@ -130,8 +212,14 @@ export default function App() {
         </div>
       </header>
 
-      {/* Conteúdo */}
-      <main style={{ padding: 24, flex: 1 }}>
+      {/* Conteúdo principal (Lojas Online e Auditoria) */}
+      <main
+        style={{
+          padding: 24,
+          flex: 1,
+          display: activeTab.startsWith("session:") ? "none" : "block",
+        }}
+      >
         {!hasToken && (
           <div
             style={{
@@ -213,7 +301,79 @@ export default function App() {
               <span style={{ fontSize: 13, color: "#94a3b8" }}>
                 Exibindo {filteredHosts.length} de {hosts.length} endpoints online
               </span>
+              <button
+                onClick={() => {
+                  setShowEnrollment((open) => !open);
+                  setEnrollmentError(null);
+                }}
+                style={primaryButtonStyle}
+              >
+                Adicionar host
+              </button>
             </div>
+
+            {showEnrollment && (
+              <div
+                style={{
+                  backgroundColor: "#1e293b",
+                  border: "1px solid #334155",
+                  borderRadius: 6,
+                  padding: 16,
+                  marginBottom: 16,
+                }}
+              >
+                <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>Vincular novo host</h3>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "end" }}>
+                  <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#cbd5e1" }}>
+                    ID único do host
+                    <input
+                      value={enrollmentHostId}
+                      onChange={(event) => setEnrollmentHostId(event.target.value)}
+                      placeholder="ex.: loja-02"
+                      maxLength={64}
+                      style={enrollmentInputStyle}
+                    />
+                  </label>
+                  <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#cbd5e1" }}>
+                    Identificação do cliente (opcional)
+                    <input
+                      value={enrollmentHostname}
+                      onChange={(event) => setEnrollmentHostname(event.target.value)}
+                      placeholder="ex.: computador do caixa"
+                      maxLength={128}
+                      style={enrollmentInputStyle}
+                    />
+                  </label>
+                  <button onClick={handleCreateEnrollment} style={primaryButtonStyle}>
+                    Gerar código de instalação
+                  </button>
+                </div>
+                {enrollmentError && (
+                  <p role="alert" style={{ color: "#fca5a5", fontSize: 13 }}>
+                    {enrollmentError}
+                  </p>
+                )}
+                {enrollmentCode && (
+                  <div style={{ marginTop: 14 }}>
+                    <p style={{ margin: "0 0 8px", fontSize: 13 }}>
+                      Código de uso único. Expira às {enrollmentExpiresAt}; copie-o agora.
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      <input
+                        readOnly
+                        value={enrollmentCode}
+                        onFocus={(event) => event.currentTarget.select()}
+                        aria-label="Código de instalação"
+                        style={{ ...enrollmentInputStyle, width: 360 }}
+                      />
+                      <button onClick={handleCopyEnrollmentCode} style={secondaryButtonStyle}>
+                        Copiar código
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div style={tableContainerStyle}>
               <table style={tableStyle}>
@@ -263,9 +423,7 @@ export default function App() {
                         </td>
                         <td style={tdStyle}>
                           <button
-                            onClick={() =>
-                              alert(`Sessão WebRTC para ${host.id} entra no Marco 3B.2`)
-                            }
+                            onClick={() => handleOpenSession(host)}
                             style={primaryButtonStyle}
                           >
                             Conectar
@@ -277,6 +435,54 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+
+            <section style={{ marginTop: 28 }}>
+              <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>Hosts cadastrados</h2>
+              <div style={tableContainerStyle}>
+                <table style={tableStyle}>
+                  <thead>
+                    <tr style={{ backgroundColor: "#1e293b", textAlign: "left" }}>
+                      <th style={thStyle}>ID</th>
+                      <th style={thStyle}>Identificação</th>
+                      <th style={thStyle}>Cadastrado em</th>
+                      <th style={thStyle}>Estado</th>
+                      <th style={thStyle}>Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {managedHosts.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} style={{ padding: 20, color: "#64748b" }}>
+                          Nenhum host cadastrado.
+                        </td>
+                      </tr>
+                    ) : managedHosts.map((host) => (
+                      <tr key={host.id} style={{ borderTop: "1px solid #1e293b" }}>
+                        <td style={tdStyle}><strong>{host.id}</strong></td>
+                        <td style={tdStyle}>{host.hostname || "—"}</td>
+                        <td style={tdStyle}>
+                          {host.createdAt ? new Date(host.createdAt).toLocaleString("pt-BR") : "—"}
+                        </td>
+                        <td style={tdStyle}>{host.status}</td>
+                        <td style={tdStyle}>
+                          <button
+                            onClick={() => handleRevokeHost(host)}
+                            disabled={host.status === "revoked"}
+                            style={{
+                              ...secondaryButtonStyle,
+                              color: host.status === "revoked" ? "#94a3b8" : "#fecaca",
+                              cursor: host.status === "revoked" ? "not-allowed" : "pointer",
+                            }}
+                          >
+                            {host.status === "revoked" ? "Revogado" : "Revogar"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </section>
         ) : (
           <section>
@@ -331,6 +537,21 @@ export default function App() {
           </section>
         )}
       </main>
+
+      {/* Sessões WebRTC ativas (preservadas em segundo plano ao trocar de aba) */}
+      {openSessions.map((session) => {
+        const isActive = activeTab === `session:${session.id}`;
+        return (
+          <div key={session.id} style={{ display: isActive ? "block" : "none" }}>
+            <RemoteSessionTab
+              hostId={session.id}
+              hostname={session.hostname}
+              isActive={isActive}
+              onClose={() => handleCloseSession(session.id)}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -356,6 +577,21 @@ const primaryButtonStyle: React.CSSProperties = {
   color: "#ffffff",
   fontWeight: 600,
   cursor: "pointer",
+  fontSize: 13,
+};
+
+const secondaryButtonStyle: React.CSSProperties = {
+  ...primaryButtonStyle,
+  backgroundColor: "#334155",
+};
+
+const enrollmentInputStyle: React.CSSProperties = {
+  minWidth: 220,
+  padding: "8px 10px",
+  borderRadius: 6,
+  border: "1px solid #475569",
+  backgroundColor: "#0f172a",
+  color: "#f8fafc",
   fontSize: 13,
 };
 

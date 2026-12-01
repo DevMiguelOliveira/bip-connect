@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -33,6 +34,21 @@ type ICEServerDTO struct {
 	URLs       []string `json:"urls"`
 	Username   string   `json:"username,omitempty"`
 	Credential string   `json:"credential,omitempty"`
+}
+
+type HostEnrollment struct {
+	Code      string `json:"code"`
+	HostID    string `json:"hostId"`
+	Hostname  string `json:"hostname"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
+type ManagedHost struct {
+	ID        string `json:"id"`
+	Hostname  string `json:"hostname"`
+	CreatedAt string `json:"createdAt"`
+	RevokedAt string `json:"revokedAt"`
+	Status    string `json:"status"`
 }
 
 // AdminConfig expõe configurações não sensíveis necessárias ao frontend.
@@ -129,6 +145,75 @@ func (s *AdminService) ListAuditLogs() ([]AuditLog, error) {
 	return payload.Logs, nil
 }
 
+func (s *AdminService) CreateHostEnrollment(hostID, hostname string) (HostEnrollment, error) {
+	var result HostEnrollment
+	if s.authToken == "" {
+		return result, fmt.Errorf("BIP_AUTH_TOKEN não configurado")
+	}
+
+	body, err := json.Marshal(map[string]string{
+		"hostId":   hostID,
+		"hostname": hostname,
+	})
+	if err != nil {
+		return result, fmt.Errorf("falha ao serializar inscrição do host: %w", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, s.baseURL+"/enrollments", strings.NewReader(string(body)))
+	if err != nil {
+		return result, fmt.Errorf("falha ao criar requisição de inscrição: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.authToken)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return result, fmt.Errorf("falha de rede ao criar inscrição: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated {
+		return result, fmt.Errorf("backend retornou HTTP %d ao criar inscrição", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return result, fmt.Errorf("falha ao decodificar código de inscrição: %w", err)
+	}
+	return result, nil
+}
+
+func (s *AdminService) ListManagedHosts() ([]ManagedHost, error) {
+	var payload struct {
+		Hosts []ManagedHost `json:"hosts"`
+	}
+	if err := s.getJSON("/managed-hosts", &payload); err != nil {
+		return nil, err
+	}
+	if payload.Hosts == nil {
+		return []ManagedHost{}, nil
+	}
+	return payload.Hosts, nil
+}
+
+func (s *AdminService) RevokeHost(hostID string) error {
+	if s.authToken == "" {
+		return fmt.Errorf("BIP_AUTH_TOKEN não configurado")
+	}
+	req, err := http.NewRequest(http.MethodDelete, s.baseURL+"/managed-hosts/"+url.PathEscape(hostID), nil)
+	if err != nil {
+		return fmt.Errorf("falha ao criar requisição de revogação: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.authToken)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("falha de rede ao revogar host: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("backend retornou HTTP %d ao revogar host", resp.StatusCode)
+	}
+	return nil
+}
+
 // GetICEServers obtém credenciais TURN efêmeras e servidores STUN em /ice-servers.
 func (s *AdminService) GetICEServers() ([]ICEServerDTO, error) {
 	var payload struct {
@@ -138,4 +223,50 @@ func (s *AdminService) GetICEServers() ([]ICEServerDTO, error) {
 		return nil, err
 	}
 	return payload.ICEServers, nil
+}
+
+// GetSignalingURL solicita um ticket temporário e monta a URL WebSocket do controller para um host.
+func (s *AdminService) GetSignalingURL(controllerID, hostID string) (string, error) {
+	if s.authToken == "" {
+		return "", fmt.Errorf("BIP_AUTH_TOKEN não configurado")
+	}
+	body, err := json.Marshal(map[string]string{
+		"controllerId": controllerID,
+		"hostId":       hostID,
+	})
+	if err != nil {
+		return "", fmt.Errorf("falha ao serializar pedido de ticket WebSocket: %w", err)
+	}
+	req, err := http.NewRequest(http.MethodPost, s.baseURL+"/ws-tickets", strings.NewReader(string(body)))
+	if err != nil {
+		return "", fmt.Errorf("falha ao criar pedido de ticket WebSocket: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.authToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("falha de rede ao solicitar ticket WebSocket: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		return "", fmt.Errorf("backend retornou HTTP %d ao solicitar ticket WebSocket", resp.StatusCode)
+	}
+	var ticketResponse struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&ticketResponse); err != nil {
+		return "", fmt.Errorf("falha ao decodificar ticket WebSocket: %w", err)
+	}
+	if ticketResponse.Ticket == "" {
+		return "", fmt.Errorf("backend retornou ticket WebSocket vazio")
+	}
+
+	wsBase := strings.Replace(s.baseURL, "https://", "wss://", 1)
+	wsBase = strings.Replace(wsBase, "http://", "ws://", 1)
+	q := url.Values{}
+	q.Set("id", controllerID)
+	q.Set("role", "controller")
+	q.Set("host_id", hostID)
+	q.Set("ticket", ticketResponse.Ticket)
+	return wsBase + "/ws?" + q.Encode(), nil
 }

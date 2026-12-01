@@ -20,6 +20,13 @@ export interface AuditLog {
     "ended_at": string;
 }
 
+export interface HostEnrollment {
+    "code": string;
+    "hostId": string;
+    "hostname": string;
+    "expiresAt": number;
+}
+
 /**
  * HostInfo representa um agente Bip Connect Host conectado ao servidor de sinalização.
  */
@@ -37,4 +44,12 @@ export interface ICEServerDTO {
     "urls": string[] | null;
     "username"?: string;
     "credential"?: string;
+}
+
+export interface ManagedHost {
+    "id": string;
+    "hostname": string;
+    "createdAt": string;
+    "revokedAt": string;
+    "status": string;
 }
