@@ -28,6 +28,9 @@ jobs:
       - name: Run Go tests
         run: go test -count=1 ./...
 
+      - name: Analyze Go code
+        run: go vet ./...
+
       - name: Build host
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -57,6 +60,10 @@ jobs:
         working-directory: controller-app/frontend
         run: npm ci
 
+      - name: Audit frontend dependencies
+        working-directory: controller-app/frontend
+        run: npm audit --audit-level=high
+
       - name: Build frontend
         working-directory: controller-app/frontend
         run: npm run build
@@ -64,6 +71,10 @@ jobs:
       - name: Run controller tests
         working-directory: controller-app
         run: go test -count=1 ./...
+
+      - name: Analyze controller code
+        working-directory: controller-app
+        run: go vet ./...
 
       - name: Install Wails CLI
         run: |
@@ -83,6 +94,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: cloud/signal-worker/package-lock.json
+
+      - name: Install Worker dependencies
+        working-directory: cloud/signal-worker
+        run: npm ci
+
+      - name: Audit Worker dependencies
+        working-directory: cloud/signal-worker
+        run: npm audit --audit-level=high
 
       - name: Run Worker tests
         working-directory: cloud/signal-worker
@@ -90,4 +111,4 @@ jobs:
 
       - name: Validate Worker bundle
         working-directory: cloud/signal-worker
-        run: npx --yes wrangler@4.170.0 deploy --dry-run
+        run: npm exec -- wrangler deploy --dry-run

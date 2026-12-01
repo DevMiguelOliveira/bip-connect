@@ -28,10 +28,23 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: controller-app/frontend/package-lock.json
+          cache-dependency-path: |
+            controller-app/frontend/package-lock.json
+            cloud/signal-worker/package-lock.json
+
+      - name: Validate release version tag
+        shell: pwsh
+        run: |
+          $semVerPattern = '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
+          if ($env:GITHUB_REF_NAME -cnotmatch $semVerPattern) {
+            throw "A tag '$env:GITHUB_REF_NAME' não segue o formato SemVer vX.Y.Z."
+          }
 
       - name: Run root tests
         run: go test -count=1 ./...
+
+      - name: Analyze root Go code
+        run: go vet ./...
 
       - name: Build host and controller
         run: |
@@ -43,9 +56,17 @@ jobs:
         working-directory: controller-app
         run: go test -count=1 ./...
 
+      - name: Analyze controller code
+        working-directory: controller-app
+        run: go vet ./...
+
       - name: Install frontend dependencies
         working-directory: controller-app/frontend
         run: npm ci
+
+      - name: Audit frontend dependencies
+        working-directory: controller-app/frontend
+        run: npm audit --audit-level=high
 
       - name: Build frontend
         working-directory: controller-app/frontend
@@ -60,13 +81,21 @@ jobs:
         working-directory: controller-app
         run: wails3 build -nocolour
 
+      - name: Install Worker dependencies
+        working-directory: cloud/signal-worker
+        run: npm ci
+
+      - name: Audit Worker dependencies
+        working-directory: cloud/signal-worker
+        run: npm audit --audit-level=high
+
       - name: Run Worker tests
         working-directory: cloud/signal-worker
         run: npm test
 
       - name: Validate Worker bundle
         working-directory: cloud/signal-worker
-        run: npx --yes wrangler@4.170.0 deploy --dry-run
+        run: npm exec -- wrangler deploy --dry-run
 
       - name: Package Windows artifacts
         shell: pwsh
