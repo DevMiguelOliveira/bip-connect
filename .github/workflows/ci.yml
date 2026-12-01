@@ -29,7 +29,9 @@ jobs:
         run: go test -count=1 ./...
 
       - name: Build host
-        run: go build -o dist/bip-host.exe ./cmd/host
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -o dist/bip-host.exe ./cmd/host
 
       - name: Build controller
         run: go build -o dist/bip-controller.exe ./cmd/controller
