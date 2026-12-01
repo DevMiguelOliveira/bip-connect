@@ -4,5 +4,11 @@
   "type": "module",
   "scripts": {
     "test": "node --test"
+  },
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }
