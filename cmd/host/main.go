@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"math/rand"
 	"net/http"
@@ -18,6 +21,7 @@ import (
 	"time"
 
 	"github.com/DevMiguelOliveira/bip-connect/pkg/capture"
+	"github.com/DevMiguelOliveira/bip-connect/pkg/hostidentity"
 	"github.com/DevMiguelOliveira/bip-connect/pkg/input"
 	"github.com/DevMiguelOliveira/bip-connect/pkg/protocol"
 	"github.com/gorilla/websocket"
@@ -75,11 +79,77 @@ func defaultICEServers() []webrtc.ICEServer {
 	}
 }
 
-func deriveICEServersURL(signalingWSURL string) string {
+func deriveICEServersURL(signalingWSURL, hostID string) string {
 	httpURL := strings.Replace(signalingWSURL, "wss://", "https://", 1)
 	httpURL = strings.Replace(httpURL, "ws://", "http://", 1)
 	httpURL = strings.TrimSuffix(httpURL, "/ws")
-	return httpURL + "/ice-servers"
+	u, err := url.Parse(httpURL + "/ice-servers")
+	if err != nil {
+		return httpURL + "/ice-servers"
+	}
+	q := u.Query()
+	q.Set("host_id", hostID)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func registerHost(ctx context.Context, signalingWSURL, code, hostname, expectedHostID string) (hostidentity.Identity, error) {
+	var identity hostidentity.Identity
+	tokenBytes := make([]byte, 32)
+	if _, err := cryptorand.Read(tokenBytes); err != nil {
+		return identity, fmt.Errorf("gerar credencial exclusiva do host: %w", err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
+
+	u, err := url.Parse(strings.Replace(signalingWSURL, "wss://", "https://", 1))
+	if err != nil {
+		return identity, fmt.Errorf("URL de sinalização inválida: %w", err)
+	}
+	u.Scheme = strings.Replace(u.Scheme, "ws", "http", 1)
+	u.Path = strings.TrimSuffix(u.Path, "/ws") + "/enroll"
+	u.RawQuery = ""
+
+	body, err := json.Marshal(map[string]string{
+		"code":     code,
+		"hostname": hostname,
+		"token":    token,
+	})
+	if err != nil {
+		return identity, fmt.Errorf("preparar inscrição do host: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(string(body)))
+	if err != nil {
+		return identity, fmt.Errorf("criar requisição de inscrição: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return identity, fmt.Errorf("enviar inscrição do host: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return identity, fmt.Errorf("servidor recusou a inscrição do host (HTTP %d)", resp.StatusCode)
+	}
+
+	var result struct {
+		HostID string `json:"hostId"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return identity, fmt.Errorf("ler resposta da inscrição: %w", err)
+	}
+	if result.HostID == "" {
+		return identity, fmt.Errorf("servidor não retornou o ID do host")
+	}
+	if expectedHostID != "" && expectedHostID != result.HostID {
+		return identity, fmt.Errorf("o ID registrado não corresponde ao ID informado")
+	}
+	identity = hostidentity.Identity{HostID: result.HostID, Token: token}
+	if err := hostidentity.Save(identity); err != nil {
+		return hostidentity.Identity{}, fmt.Errorf("salvar identidade protegida do host: %w", err)
+	}
+	return identity, nil
 }
 
 func (a *hostAgent) buildSignalingEndpoint() (string, error) {
@@ -97,7 +167,7 @@ func (a *hostAgent) buildSignalingEndpoint() (string, error) {
 
 // Obtém servidores STUN e credenciais TURN efêmeras autenticadas; recorre a STUN público em caso de falha.
 func (a *hostAgent) fetchICEServers(ctx context.Context) []webrtc.ICEServer {
-	endpoint := deriveICEServersURL(a.signalingURL)
+	endpoint := deriveICEServersURL(a.signalingURL, a.id)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		slog.Warn("falha ao montar requisição ICE", "erro", err)
@@ -520,19 +590,46 @@ func main() {
 		defaultHostname = "windows-host"
 	}
 
-	hostID := flag.String("id", "loja-01", "Identificador único do endpoint no servidor de sinalização")
+	hostIDFlag := flag.String("id", "", "ID esperado do host; em novos cadastros, deve corresponder ao código de inscrição")
 	signalingURL := flag.String("signal", defaultSignalingURL, "URL WebSocket do servidor de sinalização")
 	flag.Parse()
 
-	authToken := strings.TrimSpace(os.Getenv("BIP_AUTH_TOKEN"))
-	if authToken == "" {
-		slog.Error("variável de ambiente BIP_AUTH_TOKEN não definida")
+	var hostID string
+	var authToken string
+	identity, identityErr := hostidentity.Load()
+	if identityErr == nil {
+		hostID = identity.HostID
+		authToken = identity.Token
+		if *hostIDFlag != "" && *hostIDFlag != hostID {
+			slog.Error("o ID informado não corresponde à identidade registrada", "id_registrado", hostID)
+			os.Exit(1)
+		}
+	} else if !errors.Is(identityErr, os.ErrNotExist) {
+		slog.Error("não foi possível carregar a identidade protegida do host", "erro", identityErr)
 		os.Exit(1)
+	} else if enrollmentCode := strings.TrimSpace(os.Getenv("BIP_ENROLLMENT_CODE")); enrollmentCode != "" {
+		identity, err = registerHost(context.Background(), *signalingURL, enrollmentCode, defaultHostname, *hostIDFlag)
+		if err != nil {
+			slog.Error("falha ao registrar este host", "erro", err)
+			os.Exit(1)
+		}
+		hostID = identity.HostID
+		authToken = identity.Token
+	} else {
+		authToken = strings.TrimSpace(os.Getenv("BIP_AUTH_TOKEN"))
+		if authToken == "" {
+			slog.Error("identidade do host ausente; configure BIP_ENROLLMENT_CODE para o primeiro cadastro")
+			os.Exit(1)
+		}
+		hostID = *hostIDFlag
+		if hostID == "" {
+			hostID = "loja-01"
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	agent := newHostAgent(*hostID, defaultHostname, *signalingURL, authToken)
+	agent := newHostAgent(hostID, defaultHostname, *signalingURL, authToken)
 	agent.run(ctx)
 }
