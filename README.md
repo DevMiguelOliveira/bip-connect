@@ -25,18 +25,20 @@ Bip Connect é uma solução de suporte remoto para Windows baseada em WebRTC, W
 
 ```powershell
 cd cloud/signal-worker
+npm ci
+npm audit --audit-level=high
 npm test
-npx wrangler secret put SIGNAL_CONTROLLER_AUTH_TOKEN
-npx wrangler secret put SIGNAL_HOST_AUTH_TOKEN
-npx wrangler deploy
-npx wrangler deploy --dry-run
+npm exec -- wrangler secret put SIGNAL_CONTROLLER_AUTH_TOKEN
+npm exec -- wrangler secret put SIGNAL_HOST_AUTH_TOKEN
+npm exec -- wrangler deploy
+npm exec -- wrangler deploy --dry-run
 ```
 
 Os secrets TURN também podem ser configurados quando disponíveis:
 
 ```powershell
-npx wrangler secret put TURN_KEY_ID
-npx wrangler secret put TURN_KEY_API_TOKEN
+npm exec -- wrangler secret put TURN_KEY_ID
+npm exec -- wrangler secret put TURN_KEY_API_TOKEN
 ```
 
 Nunca adicione secrets ao `wrangler.toml`, ao código-fonte ou ao histórico Git.
@@ -90,28 +92,35 @@ cd controller-app
 go test -count=1 ./...
 
 cd ../cloud/signal-worker
+npm ci
+npm audit --audit-level=high
 npm test
-npx wrangler deploy --dry-run
+npm exec -- wrangler deploy --dry-run
 ```
+
+Para as verificações de contribuição e commits, consulte [CONTRIBUTING.md](./CONTRIBUTING.md). Para reportar problemas de segurança de forma privada, consulte [SECURITY.md](./SECURITY.md).
 
 ## Integração contínua
 
 O workflow `.github/workflows/ci.yml` valida Go, a interface Wails e o Worker em pushes e pull requests.
+O Dependabot verifica semanalmente os módulos Go, os pacotes npm e as actions do GitHub.
 
 ## Releases
+
+Os executáveis gerados ainda não são assinados digitalmente. Configure a assinatura Authenticode antes de distribuí-los para usuários finais ou ambientes de produção.
 
 O workflow `.github/workflows/release.yml` cria uma release no GitHub ao publicar uma tag no formato `v*`, por exemplo:
 
 ```powershell
-git tag -a v1.0.0 -m "Versão 1.0.0"
-git push origin v1.0.0
+git tag -a v0.1.0 -m "Versão 0.1.0"
+git push origin v0.1.0
 ```
 
 A release inclui os executáveis do host, do controller legado e do painel administrativo, além de arquivos ZIP e checksums SHA-256.
 
 ## Segurança
 
-- Secretes ficam fora do repositório e do código-fonte.
+- Segredos ficam fora do repositório e do código-fonte.
 - Tickets WebSocket são temporários e vinculados ao controller e ao host.
 - Credenciais individuais dos hosts são armazenadas como hash no Worker.
 - Hosts revogados não podem voltar a se conectar.

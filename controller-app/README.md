@@ -1,59 +1,43 @@
-# Welcome to Your New Wails3 Project!
+# Painel Bip Connect Admin
 
-Congratulations on generating your Wails3 application! This README will guide you through the next steps to get your project up and running.
+Aplicativo desktop para administração de hosts, auditoria de sessões e suporte remoto. O painel usa Wails 3, Go, React e TypeScript.
 
-## Getting Started
+## Requisitos
 
-1. Navigate to your project directory in the terminal.
+- Windows 10 ou superior.
+- Go 1.26 ou superior.
+- Node.js 22 ou superior.
+- Wails CLI 3.0.0.
+- `BIP_AUTH_TOKEN` configurado no ambiente do usuário com o secret de controller do Worker.
 
-2. To run your application in development mode, use the following command:
+## Desenvolvimento
 
-   ```
-   wails3 dev
-   ```
+Na raiz do repositório, instale as dependências do frontend e inicie o Wails:
 
-   This will start your application and enable hot-reloading for both frontend and backend changes.
+```powershell
+cd controller-app/frontend
+npm ci
+npm audit --audit-level=high
+cd ..
+wails3 dev
+```
 
-3. To build your application for production, use:
+## Testes e build
 
-   ```
-   wails3 build
-   ```
+```powershell
+cd controller-app
+go test -count=1 ./...
+go vet ./...
 
-   This will create a production-ready executable in the `build` directory.
+cd frontend
+npm ci
+npm audit --audit-level=high
+npm run build
+cd ..
 
-## Exploring Wails3 Features
+wails3 build -nocolour
+```
 
-Now that you have your project set up, it's time to explore the features that Wails3 offers:
+O executável do painel é criado em `controller-app/bin/controller-app.exe`.
 
-1. **Check out the examples**: The best way to learn is by example. Visit the `examples` directory in the `v3/examples` directory to see various sample applications.
-
-2. **Run an example**: To run any of the examples, navigate to the example's directory and use:
-
-   ```
-   go run .
-   ```
-
-   Note: Some examples may be under development during the alpha phase.
-
-3. **Explore the documentation**: Visit the [Wails3 documentation](https://v3.wails.io/) for in-depth guides and API references.
-
-4. **Join the community**: Have questions or want to share your progress? Join the [Wails Discord](https://discord.gg/JDdSxwjhGf) or visit the [Wails discussions on GitHub](https://github.com/wailsapp/wails/discussions).
-
-## Project Structure
-
-Take a moment to familiarize yourself with your project structure:
-
-- `frontend/`: Contains your frontend code (HTML, CSS, JavaScript/TypeScript)
-- `main.go`: The entry point of your Go backend
-- `app.go`: Define your application structure and methods here
-- `wails.json`: Configuration file for your Wails project
-
-## Next Steps
-
-1. Modify the frontend in the `frontend/` directory to create your desired UI.
-2. Add backend functionality in `main.go`.
-3. Use `wails3 dev` to see your changes in real-time.
-4. When ready, build your application with `wails3 build`.
-
-Happy coding with Wails3! If you encounter any issues or have questions, don't hesitate to consult the documentation or reach out to the Wails community.
+Para a configuração completa do ambiente, o cadastro de hosts e os comandos de release, consulte o [guia principal](../README.md).
