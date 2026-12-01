@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { generateSecret, hashSecret, isAuthorized, matchesSecret } from "./auth.js";
 
 const FALLBACK_STUN_SERVERS = [
   { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] },
@@ -6,7 +7,7 @@ const FALLBACK_STUN_SERVERS = [
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
 };
 
@@ -21,46 +22,11 @@ function jsonResponse(body, status = 200) {
   });
 }
 
-// Compara tokens em tempo constante para mitigar ataques de temporização.
-function constantTimeEqual(a, b) {
-  const enc = new TextEncoder();
-  const bufA = enc.encode(a);
-  const bufB = enc.encode(b);
-  if (bufA.byteLength !== bufB.byteLength) {
-    return false;
-  }
-  return crypto.subtle.timingSafeEqual(bufA, bufB);
-}
-
-// Valida o token via cabeçalho Authorization Bearer (ou query string ?token= para WebSockets de navegador).
-function isAuthorized(request, env, allowQueryToken = false) {
-  if (!env.SIGNAL_AUTH_TOKEN) {
-    return true;
-  }
-
-  const authHeader = request.headers.get("Authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const token = authHeader.slice(7);
-    if (constantTimeEqual(token, env.SIGNAL_AUTH_TOKEN)) {
-      return true;
-    }
-  }
-
-  if (allowQueryToken) {
-    const url = new URL(request.url);
-    const queryToken = url.searchParams.get("token") || "";
-    if (queryToken && constantTimeEqual(queryToken, env.SIGNAL_AUTH_TOKEN)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 // SignalingRoom centraliza presença de agentes, roteamento SDP/ICE e auditoria em SQLite.
 export class SignalingRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.env = env;
 
     // Responde keepalives de texto sem acordar o Durable Object da hibernação.
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -77,7 +43,32 @@ export class SignalingRoom extends DurableObject {
           status TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_audit_started_at ON audit_logs (started_at DESC);
+        CREATE TABLE IF NOT EXISTS host_credentials (
+          host_id TEXT PRIMARY KEY,
+          hostname TEXT NOT NULL,
+          token_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          revoked_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS host_enrollments (
+          code_hash TEXT PRIMARY KEY,
+          host_id TEXT NOT NULL UNIQUE,
+          hostname TEXT NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS controller_ws_tickets (
+          ticket_hash TEXT PRIMARY KEY,
+          controller_id TEXT NOT NULL,
+          host_id TEXT NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
       `);
+      const ticketColumns = this.ctx.storage.sql.exec("PRAGMA table_info(controller_ws_tickets)").toArray();
+      if (!ticketColumns.some((column) => column.name === "host_id")) {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE controller_ws_tickets ADD COLUMN host_id TEXT NOT NULL DEFAULT ''"
+        );
+      }
     });
   }
 
@@ -85,13 +76,69 @@ export class SignalingRoom extends DurableObject {
     const url = new URL(request.url);
 
     if (url.pathname === "/hosts") {
+      if (!isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
       return this.handleListHosts();
     }
 
+    if (url.pathname === "/managed-hosts" && request.method === "GET") {
+      if (!isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      return this.handleListManagedHosts();
+    }
+
+    if (url.pathname.startsWith("/managed-hosts/") && request.method === "DELETE") {
+      if (!isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      let hostId;
+      try {
+        hostId = decodeURIComponent(url.pathname.slice("/managed-hosts/".length));
+      } catch {
+        return jsonResponse({ error: "invalid_host_id" }, 400);
+      }
+      return this.handleRevokeHost(hostId);
+    }
+
     if (url.pathname === "/audit") {
+      if (!isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
       const limitParam = Number(url.searchParams.get("limit") || "100");
       const limit = Math.min(Math.max(Number.isFinite(limitParam) ? limitParam : 100, 1), 500);
       return this.handleListAudit(limit);
+    }
+
+    if (url.pathname === "/ice-servers" && request.method === "GET") {
+      const hostId = (url.searchParams.get("host_id") || "").trim();
+      const controllerAuthorized = isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN);
+      const hostAuthorized = hostId
+        ? await this.isHostAuthorized(request, hostId)
+        : isAuthorized(request, this.env.SIGNAL_HOST_AUTH_TOKEN);
+      if (!controllerAuthorized && !hostAuthorized) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      return handleIceServers(this.env);
+    }
+
+    if (url.pathname === "/enrollments" && request.method === "POST") {
+      if (!isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      return this.handleCreateEnrollment(request);
+    }
+
+    if (url.pathname === "/ws-tickets" && request.method === "POST") {
+      if (!isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      return this.handleCreateWebSocketTicket(request);
+    }
+
+    if (url.pathname === "/enroll" && request.method === "POST") {
+      return this.handleCompleteEnrollment(request);
     }
 
     if (url.pathname === "/ws") {
@@ -121,6 +168,58 @@ export class SignalingRoom extends DurableObject {
     return jsonResponse({ count: hosts.length, hosts });
   }
 
+  handleListManagedHosts() {
+    const onlineHostIds = new Set(
+      this.ctx.getWebSockets("role:host")
+        .map((socket) => socket.deserializeAttachment())
+        .filter((meta) => meta && meta.id)
+        .map((meta) => meta.id)
+    );
+    const rows = this.ctx.storage.sql
+      .exec(
+        `SELECT host_id, hostname, created_at, revoked_at
+         FROM host_credentials
+         ORDER BY created_at DESC`
+      )
+      .toArray();
+    const hosts = rows.map((row) => ({
+      id: row.host_id,
+      hostname: row.hostname,
+      createdAt: row.created_at,
+      revokedAt: row.revoked_at,
+      status: row.revoked_at ? "revoked" : onlineHostIds.has(row.host_id) ? "online" : "offline",
+    }));
+
+    return jsonResponse({ count: hosts.length, hosts });
+  }
+
+  handleRevokeHost(hostId) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(hostId)) {
+      return jsonResponse({ error: "invalid_host_id" }, 400);
+    }
+
+    const now = new Date().toISOString();
+    const exists = this.ctx.storage.sql
+      .exec("SELECT host_id FROM host_credentials WHERE host_id = ?", hostId)
+      .toArray().length > 0;
+    if (!exists) {
+      return jsonResponse({ error: "host_not_found" }, 404);
+    }
+
+    this.ctx.storage.sql.exec(
+      "UPDATE host_credentials SET revoked_at = COALESCE(revoked_at, ?) WHERE host_id = ?",
+      now,
+      hostId
+    );
+    for (const socket of this.ctx.getWebSockets(hostId)) {
+      try {
+        socket.close(4003, "host_credential_revoked");
+      } catch {}
+    }
+
+    return jsonResponse({ hostId, status: "revoked" });
+  }
+
   handleListAudit(limit) {
     const rows = this.ctx.storage.sql
       .exec(
@@ -135,18 +234,216 @@ export class SignalingRoom extends DurableObject {
     return jsonResponse({ count: rows.length, logs: rows });
   }
 
-  handleWebSocketUpgrade(request, url) {
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return jsonResponse({ error: "websocket_upgrade_required" }, 426);
+  async isHostAuthorized(request, hostId) {
+    const row = this.ctx.storage.sql
+      .exec(
+        `SELECT token_hash, revoked_at FROM host_credentials
+         WHERE host_id = ? AND revoked_at IS NULL`,
+        hostId
+      )
+      .toArray()[0];
+    if (row) {
+      const match = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i);
+      const token = match ? match[1].trim() : "";
+      return token ? matchesSecret(token, row.token_hash) : false;
     }
 
+    const revoked = this.ctx.storage.sql
+      .exec("SELECT host_id FROM host_credentials WHERE host_id = ? AND revoked_at IS NOT NULL", hostId)
+      .toArray()[0];
+    if (revoked) {
+      return false;
+    }
+
+    return isAuthorized(request, this.env.SIGNAL_HOST_AUTH_TOKEN);
+  }
+
+  async handleCreateEnrollment(request) {
+    let payload;
+    try {
+      payload = await request.json();
+    } catch {
+      return jsonResponse({ error: "invalid_json" }, 400);
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return jsonResponse({ error: "invalid_json" }, 400);
+    }
+
+    const hostId = typeof payload.hostId === "string" ? payload.hostId.trim() : "";
+    const hostname = (typeof payload.hostname === "string" ? payload.hostname.trim() : "") || hostId;
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(hostId) || !hostname || hostname.length > 128) {
+      return jsonResponse({ error: "invalid_host" }, 400);
+    }
+
+    const code = generateSecret();
+    const codeHash = await hashSecret(code);
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    this.ctx.storage.sql.exec(
+      "DELETE FROM host_enrollments WHERE host_id = ? OR expires_at <= ?",
+      hostId,
+      Date.now()
+    );
+    this.ctx.storage.sql.exec(
+      `INSERT INTO host_enrollments (code_hash, host_id, hostname, expires_at)
+       VALUES (?, ?, ?, ?)`,
+      codeHash,
+      hostId,
+      hostname,
+      expiresAt
+    );
+
+    return jsonResponse({ code, hostId, hostname, expiresAt }, 201);
+  }
+
+  async handleCompleteEnrollment(request) {
+    let payload;
+    try {
+      payload = await request.json();
+    } catch {
+      return jsonResponse({ error: "invalid_json" }, 400);
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return jsonResponse({ error: "invalid_json" }, 400);
+    }
+
+    const code = typeof payload.code === "string" ? payload.code.trim() : "";
+    const hostname = typeof payload.hostname === "string" ? payload.hostname.trim() : "";
+    const token = typeof payload.token === "string" ? payload.token.trim() : "";
+    if (!code || !hostname || hostname.length > 128 || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      return jsonResponse({ error: "invalid_enrollment" }, 400);
+    }
+
+    const codeHash = await hashSecret(code);
+    const tokenHash = await hashSecret(token);
+    const createdAt = new Date().toISOString();
+    const hostId = this.ctx.storage.transactionSync(() => {
+      const enrollment = this.ctx.storage.sql
+        .exec(
+          `SELECT host_id, expires_at FROM host_enrollments
+           WHERE code_hash = ?`,
+          codeHash
+        )
+        .toArray()[0];
+      if (!enrollment || enrollment.expires_at <= Date.now()) {
+        return null;
+      }
+
+      this.ctx.storage.sql.exec("DELETE FROM host_enrollments WHERE code_hash = ?", codeHash);
+      this.ctx.storage.sql.exec(
+        `INSERT INTO host_credentials (host_id, hostname, token_hash, created_at, revoked_at)
+         VALUES (?, ?, ?, ?, NULL)
+         ON CONFLICT(host_id) DO UPDATE SET
+           hostname = excluded.hostname,
+           token_hash = excluded.token_hash,
+           created_at = excluded.created_at,
+           revoked_at = NULL`,
+        enrollment.host_id,
+        hostname,
+        tokenHash,
+        createdAt
+      );
+      return enrollment.host_id;
+    });
+
+    if (!hostId) {
+      return jsonResponse({ error: "invalid_or_expired_enrollment" }, 401);
+    }
+
+    for (const socket of this.ctx.getWebSockets(hostId)) {
+      try {
+        socket.close(4001, "host_credential_rotated");
+      } catch {}
+    }
+
+    return jsonResponse({ hostId, hostname, enrolledAt: createdAt });
+  }
+
+  async handleCreateWebSocketTicket(request) {
+    let payload;
+    try {
+      payload = await request.json();
+    } catch {
+      return jsonResponse({ error: "invalid_json" }, 400);
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return jsonResponse({ error: "invalid_json" }, 400);
+    }
+
+    const controllerId = typeof payload.controllerId === "string" ? payload.controllerId.trim() : "";
+    const hostId = typeof payload.hostId === "string" ? payload.hostId.trim() : "";
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(controllerId)
+      || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(hostId)) {
+      return jsonResponse({ error: "invalid_controller_or_host_id" }, 400);
+    }
+
+    const ticket = generateSecret();
+    const ticketHash = await hashSecret(ticket);
+    const expiresAt = Date.now() + 60 * 1000;
+    this.ctx.storage.sql.exec("DELETE FROM controller_ws_tickets WHERE expires_at <= ?", Date.now());
+    this.ctx.storage.sql.exec(
+      `INSERT INTO controller_ws_tickets (ticket_hash, controller_id, host_id, expires_at)
+       VALUES (?, ?, ?, ?)`,
+      ticketHash,
+      controllerId,
+      hostId,
+      expiresAt
+    );
+
+    return jsonResponse({ ticket, expiresAt }, 201);
+  }
+
+  async consumeWebSocketTicket(ticket, controllerId, hostId) {
+    if (!ticket || !controllerId || !hostId) {
+      return false;
+    }
+
+    const ticketHash = await hashSecret(ticket);
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.ctx.storage.sql
+        .exec(
+          `SELECT controller_id, host_id, expires_at FROM controller_ws_tickets
+           WHERE ticket_hash = ?`,
+          ticketHash
+        )
+        .toArray()[0];
+      if (!row || row.controller_id !== controllerId || row.host_id !== hostId || row.expires_at <= Date.now()) {
+        return false;
+      }
+      this.ctx.storage.sql.exec(
+        "DELETE FROM controller_ws_tickets WHERE ticket_hash = ?",
+        ticketHash
+      );
+      return true;
+    });
+  }
+
+  async handleWebSocketUpgrade(request, url) {
     const peerId = (url.searchParams.get("id") || "").trim();
     if (!peerId) {
       return jsonResponse({ error: "missing_id_param" }, 400);
     }
 
-    const rawRole = (url.searchParams.get("role") || "host").trim().toLowerCase();
-    const role = rawRole === "controller" ? "controller" : "host";
+    const rawRole = (url.searchParams.get("role") || "").trim().toLowerCase();
+    if (rawRole !== "controller" && rawRole !== "host") {
+      return jsonResponse({ error: "invalid_role" }, 400);
+    }
+    const role = rawRole;
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+      return jsonResponse({ error: "websocket_upgrade_required" }, 426);
+    }
+
+    const requestedHostId = (url.searchParams.get("host_id") || "").trim();
+    const legacyControllerAuthorized = role === "controller"
+      && isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN, true);
+    const ticketAuthorized = role === "controller"
+      && await this.consumeWebSocketTicket(url.searchParams.get("ticket"), peerId, requestedHostId);
+    const authorized = role === "controller"
+      ? legacyControllerAuthorized || ticketAuthorized
+      : await this.isHostAuthorized(request, peerId);
+    if (!authorized) {
+      return jsonResponse({ error: "unauthorized" }, 401);
+    }
+
     const hostname = (url.searchParams.get("hostname") || peerId).trim();
 
     // Encerra sessões anteriores com o mesmo peerId para evitar duplicidade no roteamento.
@@ -164,6 +461,7 @@ export class SignalingRoom extends DurableObject {
       id: peerId,
       role,
       hostname,
+      allowedHostId: ticketAuthorized ? requestedHostId : "",
       connectedAt: new Date().toISOString(),
       activeSessionId: null,
     });
@@ -192,6 +490,18 @@ export class SignalingRoom extends DurableObject {
     }
 
     if (!payload.para) return;
+
+    if (meta.role === "controller" && meta.allowedHostId && payload.para !== meta.allowedHostId) {
+      try {
+        ws.send(JSON.stringify({
+          de: "system",
+          para: senderId,
+          tipo: "error",
+          dados: { code: "host_not_authorized", target: payload.para },
+        }));
+      } catch {}
+      return;
+    }
 
     const targets = this.ctx.getWebSockets(payload.para);
     if (targets.length === 0) {
@@ -307,23 +617,38 @@ export default {
       return new Response("OK", { status: 200 });
     }
 
-    if (url.pathname === "/ice-servers" && request.method === "GET") {
-      if (!isAuthorized(request, env, false)) {
-        return jsonResponse({ error: "unauthorized" }, 401);
-      }
-      return handleIceServers(env);
-    }
-
-    if ((url.pathname === "/hosts" || url.pathname === "/audit") && request.method === "GET") {
-      if (!isAuthorized(request, env, false)) {
+    if ((url.pathname === "/hosts" || url.pathname === "/audit" || url.pathname === "/managed-hosts") && request.method === "GET") {
+      if (!isAuthorized(request, env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
         return jsonResponse({ error: "unauthorized" }, 401);
       }
       const room = env.SIGNALING.get(env.SIGNALING.idFromName("default"));
       return room.fetch(request);
     }
 
-    if (url.pathname === "/ws") {
-      if (!isAuthorized(request, env, true)) {
+    if (url.pathname.startsWith("/managed-hosts/") && request.method === "DELETE") {
+      if (!isAuthorized(request, env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      const room = env.SIGNALING.get(env.SIGNALING.idFromName("default"));
+      return room.fetch(request);
+    }
+
+    if (["/ice-servers", "/ws", "/enroll", "/ws-tickets"].includes(url.pathname)) {
+      if ((url.pathname === "/ice-servers" || url.pathname === "/ws") && request.method !== "GET") {
+        return jsonResponse({ error: "method_not_allowed" }, 405);
+      }
+      if ((url.pathname === "/enroll" || url.pathname === "/ws-tickets") && request.method !== "POST") {
+        return jsonResponse({ error: "method_not_allowed" }, 405);
+      }
+      const room = env.SIGNALING.get(env.SIGNALING.idFromName("default"));
+      return room.fetch(request);
+    }
+
+    if (url.pathname === "/enrollments") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "method_not_allowed" }, 405);
+      }
+      if (!isAuthorized(request, env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
         return jsonResponse({ error: "unauthorized" }, 401);
       }
       const room = env.SIGNALING.get(env.SIGNALING.idFromName("default"));
