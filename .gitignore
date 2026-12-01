@@ -23,3 +23,8 @@ dist/
 build/
 *.syso
 *.tmp
+
+# Protótipos HTML antigos que não fazem parte do aplicativo Wails
+/app.js
+/index.html
+/styles.css
