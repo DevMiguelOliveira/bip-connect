@@ -8,8 +8,18 @@
 # Artefatos locais do Cloudflare Wrangler e Node.js
 .wrangler/
 node_modules/
+**/node_modules/
+*.log
 
 # Artefatos de build do Wails e front-end Vite/React
 controller-app/build/bin/
 controller-app/frontend/dist/
 controller-app/frontend/node_modules/
+
+# Caches e artefatos locais de build
+.gradle/
+**/.gradle/
+dist/
+build/
+*.syso
+*.tmp
