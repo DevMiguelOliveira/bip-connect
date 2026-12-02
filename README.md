@@ -107,16 +107,30 @@ O Dependabot verifica semanalmente os módulos Go, os pacotes npm e as actions d
 
 ## Releases
 
-O workflow de release exige assinatura Authenticode válida antes de publicar qualquer executável. Configure, nas configurações de **Secrets and variables > Actions** do repositório, os secrets:
+As releases podem ser compiladas e publicadas sem certificado pago ou secrets de assinatura. Os executáveis são **não assinados por Authenticode**: o GitHub publica checksums SHA-256 e [atestados de proveniência Sigstore](https://docs.github.com/actions/concepts/security/artifact-attestations) para vincular os artefatos ao repositório e ao workflow que os compilou. Essa funcionalidade é gratuita para repositórios públicos e não depende do Student Pack.
 
-- `WINDOWS_SIGNING_PFX_BASE64`: certificado de assinatura de código em formato PFX codificado em Base64.
-- `WINDOWS_SIGNING_PFX_PASSWORD`: senha usada para proteger o arquivo PFX.
+Proveniência Sigstore e checksums ajudam a verificar origem e integridade, mas **não são uma assinatura Authenticode** e não identificam um publisher confiável para o Windows. O SmartScreen pode avisar que o aplicativo é desconhecido; políticas corporativas e o Smart App Control podem impedir a execução de binários sem assinatura. Não instrua usuários a desativar essas proteções.
 
-Use um certificado de assinatura de código emitido por uma autoridade confiável. O workflow assina e verifica os executáveis com timestamp antes de criar os arquivos ZIP e os checksums. A compilação roda com permissão de leitura; somente o job de publicação recebe permissão para criar releases. Se os secrets estiverem ausentes ou inválidos, a publicação falha.
+Para verificar uma atestação de um executável baixado, instale o GitHub CLI e execute:
 
-Este fluxo requer um PFX exportável. Se o provedor do certificado exigir assinatura em nuvem ou chave não exportável, integre o provedor antes de habilitar releases. Nunca salve o certificado, a senha ou seus valores Base64 no repositório, em logs ou em arquivos do projeto.
+```powershell
+gh attestation verify .\bip-host.exe -R DevMiguelOliveira/bip-connect
+```
 
-O workflow `.github/workflows/release.yml` cria uma release no GitHub ao publicar uma tag no formato `v*`, por exemplo:
+Também compare o hash SHA-256 do arquivo com a entrada correspondente em `SHA256SUMS.txt`:
+
+```powershell
+Get-FileHash .\bip-host.exe -Algorithm SHA256
+```
+
+O workflow `.github/workflows/release.yml` executa testes e builds, gera checksums e atesta os artefatos; o job de publicação valida os checksums antes de criar a release. A compilação usa permissões somente de leitura; somente o job de publicação recebe permissão de escrita.
+
+### Opções futuras para evitar avisos do Windows
+
+- **Microsoft Store:** a [inscrição de desenvolvedor](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/open-a-developer-account) está atualmente disponível sem taxa; pacotes MSIX/AppX submetidos e aprovados são assinados pela Microsoft. Isso exige empacotar e [submeter o aplicativo](https://learn.microsoft.com/en-us/windows/apps/distribute-through-store/how-to-distribute-your-win32-app-through-microsoft-store), atender às políticas da Loja e passar pela certificação. Avaliaremos se o painel e o agente podem ser distribuídos desse modo.
+- **SignPath Foundation:** pode oferecer Authenticode sem custo para projetos elegíveis de código aberto, sujeito a [requisitos de elegibilidade](https://signpath.org/terms.html), licença OSI, manutenção, revisão e aprovação manual de cada release. O certificado identifica a SignPath Foundation como publisher. O repositório ainda não tem uma licença de código aberto definida; não escolha nem adicione uma licença sem decisão explícita sobre os direitos de uso e redistribuição.
+
+O workflow `.github/workflows/release.yml` é acionado ao enviar uma tag SemVer no formato `v*`, por exemplo:
 
 ```powershell
 git tag -a v0.1.0 -m "Versão 0.1.0"
