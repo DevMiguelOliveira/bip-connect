@@ -75,6 +75,15 @@ export default function RemoteSessionTab({
 
         if (cancelled) return;
 
+        const hasTurnServer = (iceServers ?? []).some((server) =>
+          (server.urls ?? []).some((url) => /^turns?:/i.test(url))
+        );
+        if (forceRelay && !hasTurnServer) {
+          setStatus("failed");
+          setStatusText("TURN indisponível: configure TURN_KEY_ID e TURN_KEY_API_TOKEN no Worker.");
+          return;
+        }
+
         setStatusText("Conectando à sinalização...");
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
