@@ -79,6 +79,21 @@ go run ./cmd/host
 
 O host gera sua própria credencial, protege-a com DPAPI e reutiliza a identidade sem exigir novo cadastro no mesmo usuário Windows.
 
+## Rede e firewall
+
+**Não desative o Firewall do Windows nem libere todas as portas.** O host e o painel iniciam a sinalização por conexões de saída HTTPS/WSS para `bip-connect-signal.bipconnect.workers.dev`, pela porta TCP 443.
+
+| Fluxo | Direção e protocolo | Observação |
+| --- | --- | --- |
+| Host/painel -> Worker | Saída, TCP 443 | API HTTPS e sinalização WSS. |
+| Host/painel -> STUN | Saída, UDP 3478 e UDP 19302 | Servidores de fallback configurados no Worker. |
+| Host/painel <-> par WebRTC | UDP negociado pelo ICE | As portas são dinâmicas; o projeto não fixa uma faixa local. Não abra uma faixa ampla de entrada. |
+| Host/painel -> TURN | Saída, conforme as URLs retornadas por `/ice-servers` | Disponível quando as credenciais TURN estão configuradas no Worker. |
+
+Sem `TURN_KEY_ID` e `TURN_KEY_API_TOKEN`, o Worker retorna somente STUN, o que não garante conexão em redes restritivas. Configure e teste TURN nesses ambientes. Se uma regra local for necessária para WebRTC, limite-a ao executável e ao perfil de rede apropriado; não crie encaminhamento de portas nem regras para todas as portas.
+
+`cmd/controller` e `cmd/signal` são serviços legados/de teste. Eles escutam somente em `127.0.0.1` por padrão (`8082` e `8081`, respectivamente) e não implementam autenticação de rede própria. Não os exponha à LAN ou à Internet. O controller legado permite alterar o endereço com `-addr`; mantenha esse listener em loopback.
+
 ## Revogação
 
 Na tabela de hosts cadastrados do painel administrativo, use **Revogar**. O Worker fecha as conexões ativas e bloqueia novos acessos desse host até que seja efetuado um novo cadastro.

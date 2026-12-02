@@ -19,13 +19,11 @@ type MensagemSinal struct {
 	Dados json.RawMessage `json:"dados"` // Conteúdo técnico do WebRTC
 }
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
-}
+var upgrader = websocket.Upgrader{}
 
 // Nossa "prancheta" de computadores online + o cadeado (RWMutex) para proteger ela
 var (
-	trava   sync.RWMutex
+	trava    sync.RWMutex
 	clientes = make(map[string]*websocket.Conn)
 )
 
@@ -41,10 +39,10 @@ func main() {
 	// Rota onde as lojas e os técnicos se conectam (ex: /ws?id=loja-01)
 	http.HandleFunc("/ws", atenderCliente)
 
-	porta := ":8081"
+	porta := "127.0.0.1:8081"
 	slog.Info("Servidor de Sinalização (Cupido) acordou!",
 		"porta", porta,
-		"teste", "http://localhost"+porta+"/health",
+		"teste", "http://"+porta+"/health",
 	)
 
 	if err := http.ListenAndServe(porta, nil); err != nil {

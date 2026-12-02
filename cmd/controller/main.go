@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 )
 
 const controllerHTML = `<!DOCTYPE html>
@@ -292,7 +293,7 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	addr := flag.String("addr", ":8082", "Endereço e porta HTTP local da interface do controller")
+	addr := flag.String("addr", "127.0.0.1:8082", "Endereço e porta HTTP local da interface do controller")
 	flag.Parse()
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -300,7 +301,11 @@ func main() {
 		_, _ = w.Write([]byte(controllerHTML))
 	})
 
-	slog.Info("interface do controller disponível", "url", "http://localhost"+*addr)
+	url := "http://" + *addr
+	if strings.HasPrefix(*addr, ":") {
+		url = "http://localhost" + *addr
+	}
+	slog.Info("interface do controller disponível", "url", url)
 	if err := http.ListenAndServe(*addr, nil); err != nil {
 		slog.Error("falha ao iniciar servidor HTTP do controller", "erro", err)
 		os.Exit(1)
