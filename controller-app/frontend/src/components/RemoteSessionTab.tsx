@@ -10,6 +10,8 @@ interface RemoteSessionTabProps {
 
 type SessionStatus = "connecting" | "connected" | "failed" | "disconnected";
 
+const TURN_CREDENTIAL_REFRESH_AFTER_MS = 18 * 60 * 60 * 1000;
+
 export default function RemoteSessionTab({
   hostId,
   hostname,
@@ -20,6 +22,7 @@ export default function RemoteSessionTab({
   const wsRef = useRef<WebSocket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcInputRef = useRef<RTCDataChannel | null>(null);
+  const relayActiveRef = useRef(false);
   const lastObjectUrlRef = useRef<string | null>(null);
   const lastMouseSentRef = useRef<number>(0);
 
@@ -58,13 +61,43 @@ export default function RemoteSessionTab({
   // Estabelece a sessão WebRTC E2EE (Sinalização + ICE/TURN + DataChannels)
   useEffect(() => {
     let cancelled = false;
+    let credentialRefreshTimer: number | null = null;
+    let credentialRefreshTriggered = false;
     cleanup();
+    relayActiveRef.current = false;
     setStatus("connecting");
     setStatusText("Obtendo credenciais ICE/TURN...");
     setRouteLabel("—");
 
     const controllerId = `admin-${Math.floor(Math.random() * 9000 + 1000)}`;
     const pendingIce: RTCIceCandidateInit[] = [];
+
+    const scheduleTurnCredentialRefresh = (pc: RTCPeerConnection, ws: WebSocket) => {
+      if (
+        credentialRefreshTriggered ||
+        credentialRefreshTimer !== null ||
+        (!forceRelay && !relayActiveRef.current)
+      ) {
+        return;
+      }
+
+      credentialRefreshTimer = window.setTimeout(() => {
+        credentialRefreshTimer = null;
+        if (
+          cancelled ||
+          pcRef.current !== pc ||
+          wsRef.current !== ws ||
+          pc.connectionState !== "connected" ||
+          ws.readyState !== WebSocket.OPEN
+        ) {
+          return;
+        }
+
+        credentialRefreshTriggered = true;
+        setStatusText("Renovando credenciais TURN...");
+        setReconnectSeq((n) => n + 1);
+      }, TURN_CREDENTIAL_REFRESH_AFTER_MS);
+    };
 
     (async () => {
       try {
@@ -129,21 +162,47 @@ export default function RemoteSessionTab({
               setStatus("connected");
               setStatusText("Conectado (WebRTC E2EE)");
 
-              // Consulta estatísticas ICE para exibir se a rota ativa é P2P ou TURN Relay
               try {
                 const stats = await pc.getStats();
-                stats.forEach((report) => {
-                  if (report.type === "candidate-pair" && report.state === "succeeded") {
-                    const local = stats.get(report.localCandidateId);
-                    const remote = stats.get(report.remoteCandidateId);
-                    if (local && remote) {
-                      setRouteLabel(`${local.candidateType} → ${remote.candidateType}`);
-                    }
+                if (cancelled || pcRef.current !== pc) return;
+
+                const transport = Array.from(stats.values()).find(
+                  (report): report is RTCTransportStats => report.type === "transport"
+                );
+                let selectedPair: RTCIceCandidatePairStats | undefined;
+                if (transport?.selectedCandidatePairId) {
+                  const pair = stats.get(transport.selectedCandidatePairId);
+                  if (pair?.type === "candidate-pair") {
+                    selectedPair = pair;
                   }
-                });
+                }
+                if (!selectedPair) {
+                  selectedPair = Array.from(stats.values()).find(
+                    (report): report is RTCIceCandidatePairStats =>
+                      report.type === "candidate-pair" &&
+                      report.state === "succeeded" &&
+                      report.nominated === true
+                  );
+                }
+
+                if (selectedPair) {
+                  const local = stats.get(selectedPair.localCandidateId);
+                  const remote = stats.get(selectedPair.remoteCandidateId);
+                  if (local?.type === "local-candidate" && remote?.type === "remote-candidate") {
+                    relayActiveRef.current =
+                      local.candidateType === "relay" || remote.candidateType === "relay";
+                    setRouteLabel(`${local.candidateType} → ${remote.candidateType}`);
+                  }
+                }
               } catch {
-                // Telemetria opcional; não interrompe a sessão
+                setStatusText(
+                  forceRelay
+                    ? "Conectado via TURN; falha ao consultar a rota ICE."
+                    : "Conectado, mas não foi possível identificar a rota ICE."
+                );
               }
+
+              scheduleTurnCredentialRefresh(pc, ws);
             } else if (st === "failed" || st === "disconnected" || st === "closed") {
               setStatus(st === "failed" ? "failed" : "disconnected");
               setStatusText(`Conexão encerrada (${st})`);
@@ -204,6 +263,9 @@ export default function RemoteSessionTab({
 
     return () => {
       cancelled = true;
+      if (credentialRefreshTimer !== null) {
+        window.clearTimeout(credentialRefreshTimer);
+      }
       cleanup();
     };
   }, [hostId, forceRelay, reconnectSeq, cleanup]);
