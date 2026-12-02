@@ -6,16 +6,18 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  windows:
-    name: Build and publish Windows release
+  build:
+    name: Build and verify Windows release
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -35,10 +37,34 @@ jobs:
       - name: Validate release version tag
         shell: pwsh
         run: |
-          $semVerPattern = '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
+          $semVerPattern = '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
           if ($env:GITHUB_REF_NAME -cnotmatch $semVerPattern) {
             throw "A tag '$env:GITHUB_REF_NAME' não segue o formato SemVer vX.Y.Z."
           }
+
+      - name: Require Authenticode signing certificate
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PFX_BASE64) -or
+              [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PFX_PASSWORD)) {
+            throw "Configure os secrets WINDOWS_SIGNING_PFX_BASE64 e WINDOWS_SIGNING_PFX_PASSWORD antes de criar uma release."
+          }
+
+          try {
+            $certificateBytes = [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX_BASE64)
+          }
+          catch {
+            throw "O secret WINDOWS_SIGNING_PFX_BASE64 não contém um PFX codificado em Base64 válido."
+          }
+
+          if ($certificateBytes.Length -eq 0) {
+            throw "O certificado de assinatura está vazio."
+          }
+
+          [Array]::Clear($certificateBytes, 0, $certificateBytes.Length)
 
       - name: Run root tests
         run: go test -count=1 ./...
@@ -97,6 +123,133 @@ jobs:
         working-directory: cloud/signal-worker
         run: npm exec -- wrangler deploy --dry-run
 
+      - name: Sign and verify Windows executables
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pfxPath = Join-Path $env:RUNNER_TEMP "bip-connect-signing.pfx"
+          $importedCertificates = @()
+          $securePassword = $null
+
+          try {
+            $certificateBytes = [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX_BASE64)
+            [IO.File]::WriteAllBytes($pfxPath, $certificateBytes)
+            [Array]::Clear($certificateBytes, 0, $certificateBytes.Length)
+
+            $securePassword = ConvertTo-SecureString `
+              -String $env:WINDOWS_SIGNING_PFX_PASSWORD `
+              -AsPlainText `
+              -Force
+            $importedCertificates = @(
+              Import-PfxCertificate `
+                -FilePath $pfxPath `
+                -CertStoreLocation Cert:\CurrentUser\My `
+                -Password $securePassword `
+                -ErrorAction Stop
+            )
+
+            $signingCertificates = @(
+              foreach ($candidate in $importedCertificates) {
+                $ekuExtension = $candidate.Extensions |
+                  Where-Object { $_.Oid.Value -eq "2.5.29.37" } |
+                  Select-Object -First 1
+                $ekuValues = @()
+
+                if ($ekuExtension) {
+                  $encodedUsage = [System.Security.Cryptography.AsnEncodedData]::new(
+                    $ekuExtension.Oid,
+                    $ekuExtension.RawData
+                  )
+                  $usageExtension = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new(
+                    $encodedUsage,
+                    $ekuExtension.Critical
+                  )
+                  $ekuValues = @($usageExtension.EnhancedKeyUsages | ForEach-Object { $_.Value })
+                }
+
+                if ($candidate.HasPrivateKey -and
+                    $ekuValues -contains "1.3.6.1.5.5.7.3.3") {
+                  $candidate
+                }
+              }
+            )
+
+            if ($signingCertificates.Count -ne 1) {
+              throw "O PFX deve conter exatamente um certificado com chave privada e uso de assinatura de código."
+            }
+
+            $signingCertificate = $signingCertificates[0]
+            $now = [DateTime]::UtcNow
+            if ($signingCertificate.NotBefore.ToUniversalTime() -gt $now -or
+                $signingCertificate.NotAfter.ToUniversalTime() -le $now) {
+              throw "O certificado de assinatura ainda não é válido ou está expirado."
+            }
+
+            $windowsKitsPath = Join-Path `
+              ([Environment]::GetFolderPath("ProgramFilesX86")) `
+              "Windows Kits\10\bin"
+            $signtoolPath = Get-ChildItem -Path $windowsKitsPath -Directory |
+              Where-Object { $_.Name -match "^\d+(\.\d+){3}$" } |
+              Sort-Object { [Version]$_.Name } -Descending |
+              ForEach-Object { Join-Path $_.FullName "x64\signtool.exe" } |
+              Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+              Select-Object -First 1
+
+            if (-not $signtoolPath) {
+              throw "O SignTool do Windows SDK não foi encontrado no runner."
+            }
+
+            $executables = @(
+              "dist\bip-host.exe",
+              "dist\bip-controller.exe",
+              "controller-app\bin\controller-app.exe"
+            )
+            foreach ($relativePath in $executables) {
+              $executablePath = Join-Path $env:GITHUB_WORKSPACE $relativePath
+              if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
+                throw "Executável esperado não encontrado: $relativePath"
+              }
+
+              & $signtoolPath sign `
+                /sha1 $signingCertificate.Thumbprint `
+                /s My `
+                /fd SHA256 `
+                /tr "http://timestamp.digicert.com" `
+                /td SHA256 `
+                /v `
+                $executablePath
+              if ($LASTEXITCODE -ne 0) {
+                throw "A assinatura Authenticode falhou para $relativePath."
+              }
+
+              & $signtoolPath verify /pa /all /v $executablePath
+              if ($LASTEXITCODE -ne 0) {
+                throw "A verificação Authenticode falhou para $relativePath."
+              }
+            }
+          }
+          finally {
+            if ($securePassword) {
+              $securePassword.Dispose()
+            }
+
+            foreach ($certificate in $importedCertificates) {
+              if ($certificate.Thumbprint) {
+                Remove-Item `
+                  -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" `
+                  -Force `
+                  -ErrorAction SilentlyContinue
+              }
+            }
+
+            if (Test-Path -LiteralPath $pfxPath) {
+              Remove-Item -LiteralPath $pfxPath -Force
+            }
+          }
+
       - name: Package Windows artifacts
         shell: pwsh
         run: |
@@ -110,6 +263,30 @@ jobs:
               "{0}  {1}" -f $hash.Hash.ToLower(), $_.Name
             } |
             Set-Content -Encoding ascii dist/SHA256SUMS.txt
+
+      - name: Upload signed release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish signed Windows release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: dist
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2

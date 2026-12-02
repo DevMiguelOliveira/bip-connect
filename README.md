@@ -107,7 +107,14 @@ O Dependabot verifica semanalmente os módulos Go, os pacotes npm e as actions d
 
 ## Releases
 
-Os executáveis gerados ainda não são assinados digitalmente. Configure a assinatura Authenticode antes de distribuí-los para usuários finais ou ambientes de produção.
+O workflow de release exige assinatura Authenticode válida antes de publicar qualquer executável. Configure, nas configurações de **Secrets and variables > Actions** do repositório, os secrets:
+
+- `WINDOWS_SIGNING_PFX_BASE64`: certificado de assinatura de código em formato PFX codificado em Base64.
+- `WINDOWS_SIGNING_PFX_PASSWORD`: senha usada para proteger o arquivo PFX.
+
+Use um certificado de assinatura de código emitido por uma autoridade confiável. O workflow assina e verifica os executáveis com timestamp antes de criar os arquivos ZIP e os checksums. A compilação roda com permissão de leitura; somente o job de publicação recebe permissão para criar releases. Se os secrets estiverem ausentes ou inválidos, a publicação falha.
+
+Este fluxo requer um PFX exportável. Se o provedor do certificado exigir assinatura em nuvem ou chave não exportável, integre o provedor antes de habilitar releases. Nunca salve o certificado, a senha ou seus valores Base64 no repositório, em logs ou em arquivos do projeto.
 
 O workflow `.github/workflows/release.yml` cria uma release no GitHub ao publicar uma tag no formato `v*`, por exemplo:
 
