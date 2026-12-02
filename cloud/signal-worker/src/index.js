@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { generateSecret, hashSecret, isAuthorized, matchesSecret } from "./auth.js";
+import { requestTurnCredentials } from "./turn-credentials.js";
 
 const FALLBACK_STUN_SERVERS = [
   { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] },
@@ -587,15 +588,7 @@ async function handleIceServers(env) {
     return jsonResponse({ iceServers: FALLBACK_STUN_SERVERS });
   }
 
-  const cfEndpoint = `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`;
-  const cfResp = await fetch(cfEndpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ ttl: 3600 }),
-  });
+  const cfResp = await requestTurnCredentials(env);
 
   if (!cfResp.ok) {
     return jsonResponse({ error: "turn_generation_failed" }, 502);

@@ -94,6 +94,8 @@ Sem `TURN_KEY_ID` e `TURN_KEY_API_TOKEN`, o Worker retorna somente STUN, o que n
 
 Ao ativar **Forçar TURN**, o painel informa quando o Worker não retorna uma URL TURN. A documentação do [Cloudflare Realtime TURN](https://developers.cloudflare.com/realtime/turn/) lista os transportes e as portas acima. O serviço STUN é gratuito; TURN tem franquia mensal de 1.000 GB e custa US$ 0,05 por GB de saída após a franquia, conforme a [página de preços](https://developers.cloudflare.com/realtime/sfu/platform/pricing/). A franquia é compartilhada com outros serviços Realtime e não é ilimitada; confira o consumo e os preços atuais na conta Cloudflare antes de disponibilizar o serviço.
 
+O Worker gera credenciais TURN temporárias com validade de 24 horas, conforme a [recomendação da Cloudflare](https://developers.cloudflare.com/realtime/turn/generate-credentials/) de definir o TTL acima da duração máxima esperada para uma sessão. O aplicativo ainda não renova credenciais durante uma sessão ativa; sessões que precisem ultrapassar 24 horas exigirão renovação e reinício ICE.
+
 `cmd/controller` e `cmd/signal` são serviços legados/de teste. Eles escutam somente em `127.0.0.1` por padrão (`8082` e `8081`, respectivamente) e não implementam autenticação de rede própria. Não os exponha à LAN ou à Internet. O controller legado permite alterar o endereço com `-addr`; mantenha esse listener em loopback.
 
 ## Revogação
