@@ -152,6 +152,34 @@ func registerHost(ctx context.Context, signalingWSURL, code, hostname, expectedH
 	return identity, nil
 }
 
+type hostRegistrar func(context.Context, string, string, string, string) (hostidentity.Identity, error)
+
+func reenrollHost(
+	ctx context.Context,
+	signalingURL, enrollmentCode, hostname, requestedHostID string,
+	existingIdentity hostidentity.Identity,
+	identityErr error,
+	registrar hostRegistrar,
+) (hostidentity.Identity, error) {
+	enrollmentCode = strings.TrimSpace(enrollmentCode)
+	if enrollmentCode == "" {
+		return hostidentity.Identity{}, fmt.Errorf("BIP_ENROLLMENT_CODE é obrigatório para reinscrever o host")
+	}
+	if identityErr != nil && !errors.Is(identityErr, os.ErrNotExist) {
+		return hostidentity.Identity{}, fmt.Errorf("não foi possível carregar a identidade protegida do host: %w", identityErr)
+	}
+
+	expectedHostID := requestedHostID
+	if identityErr == nil {
+		if requestedHostID != "" && requestedHostID != existingIdentity.HostID {
+			return hostidentity.Identity{}, fmt.Errorf("o ID informado não corresponde à identidade registrada")
+		}
+		expectedHostID = existingIdentity.HostID
+	}
+
+	return registrar(ctx, signalingURL, enrollmentCode, hostname, expectedHostID)
+}
+
 func (a *hostAgent) buildSignalingEndpoint() (string, error) {
 	u, err := url.Parse(a.signalingURL)
 	if err != nil {
@@ -592,12 +620,30 @@ func main() {
 
 	hostIDFlag := flag.String("id", "", "ID esperado do host; em novos cadastros, deve corresponder ao código de inscrição")
 	signalingURL := flag.String("signal", defaultSignalingURL, "URL WebSocket do servidor de sinalização")
+	reEnrollFlag := flag.Bool("re-enroll", false, "reinscrever o host usando BIP_ENROLLMENT_CODE")
 	flag.Parse()
 
 	var hostID string
 	var authToken string
 	identity, identityErr := hostidentity.Load()
-	if identityErr == nil {
+	if *reEnrollFlag {
+		identity, err = reenrollHost(
+			context.Background(),
+			*signalingURL,
+			os.Getenv("BIP_ENROLLMENT_CODE"),
+			defaultHostname,
+			*hostIDFlag,
+			identity,
+			identityErr,
+			registerHost,
+		)
+		if err != nil {
+			slog.Error("falha ao reinscrever este host", "erro", err)
+			os.Exit(1)
+		}
+		hostID = identity.HostID
+		authToken = identity.Token
+	} else if identityErr == nil {
 		hostID = identity.HostID
 		authToken = identity.Token
 		if *hostIDFlag != "" && *hostIDFlag != hostID {

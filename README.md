@@ -79,6 +79,15 @@ go run ./cmd/host
 
 O host gera sua própria credencial, protege-a com DPAPI e reutiliza a identidade sem exigir novo cadastro no mesmo usuário Windows.
 
+Para reinscrever um host já cadastrado (por exemplo, após revogação), gere no painel um novo código para o mesmo ID e execute no computador do host:
+
+```powershell
+$env:BIP_ENROLLMENT_CODE = "CODIGO_DE_USO_UNICO"
+go run ./cmd/host -re-enroll
+```
+
+A flag `-re-enroll` substitui a identidade DPAPI salva somente após o Worker aceitar o código de uso único, que expira em 10 minutos. Sem essa flag, uma identidade existente continua sendo usada normalmente; a reinscrição preserva o ID atual.
+
 ## Rede e firewall
 
 **Não desative o Firewall do Windows nem libere todas as portas.** O host e o painel iniciam a sinalização por conexões de saída HTTPS/WSS para `bip-connect-signal.bipconnect.workers.dev`, pela porta TCP 443.
