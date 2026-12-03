@@ -10,6 +10,19 @@ interface RemoteSessionTabProps {
 
 type SessionStatus = "connecting" | "connected" | "failed" | "disconnected";
 
+interface PressedKey {
+  key: string;
+  ctrl: boolean;
+  alt: boolean;
+  meta: boolean;
+}
+
+interface PressedPointerButton {
+  button: string;
+  x: number;
+  y: number;
+}
+
 const TURN_CREDENTIAL_REFRESH_AFTER_MS = 18 * 60 * 60 * 1000;
 
 export default function RemoteSessionTab({
@@ -25,14 +38,43 @@ export default function RemoteSessionTab({
   const relayActiveRef = useRef(false);
   const lastObjectUrlRef = useRef<string | null>(null);
   const lastMouseSentRef = useRef<number>(0);
+  const pressedKeysRef = useRef(new Map<string, PressedKey>());
+  const pressedButtonsRef = useRef(new Map<number, PressedPointerButton>());
 
   const [status, setStatus] = useState<SessionStatus>("connecting");
   const [statusText, setStatusText] = useState("Iniciando sinalização...");
+  const [hasFrame, setHasFrame] = useState(false);
   const [routeLabel, setRouteLabel] = useState("—");
   const [forceRelay, setForceRelay] = useState(false);
   const [reconnectSeq, setReconnectSeq] = useState(0);
 
+  const releaseInputs = useCallback(() => {
+    const dc = dcInputRef.current;
+    if (dc?.readyState === "open") {
+      for (const pressed of pressedKeysRef.current.values()) {
+        dc.send(JSON.stringify({
+          tipo: "key_up",
+          tecla: pressed.key,
+          ctrl: pressed.ctrl,
+          alt: pressed.alt,
+          meta: pressed.meta,
+        }));
+      }
+      for (const pressed of pressedButtonsRef.current.values()) {
+        dc.send(JSON.stringify({
+          tipo: "mouse_up",
+          botao: pressed.button,
+          x: pressed.x,
+          y: pressed.y,
+        }));
+      }
+    }
+    pressedKeysRef.current.clear();
+    pressedButtonsRef.current.clear();
+  }, []);
+
   const cleanup = useCallback(() => {
+    releaseInputs();
     if (dcInputRef.current) {
       dcInputRef.current.close();
       dcInputRef.current = null;
@@ -49,7 +91,7 @@ export default function RemoteSessionTab({
       URL.revokeObjectURL(lastObjectUrlRef.current);
       lastObjectUrlRef.current = null;
     }
-  }, []);
+  }, [releaseInputs]);
 
   const sendInput = useCallback((payload: Record<string, unknown>) => {
     const dc = dcInputRef.current;
@@ -65,6 +107,7 @@ export default function RemoteSessionTab({
     let credentialRefreshTriggered = false;
     cleanup();
     relayActiveRef.current = false;
+    setHasFrame(false);
     setStatus("connecting");
     setStatusText("Obtendo credenciais ICE/TURN...");
     setRouteLabel("—");
@@ -123,8 +166,24 @@ export default function RemoteSessionTab({
 
         ws.onerror = () => {
           if (!cancelled) {
-            setStatus("failed");
-            setStatusText("Falha na sinalização WebSocket");
+            if (pcRef.current?.connectionState === "connected") {
+              setStatusText("Sessão ativa; houve uma falha na sinalização.");
+            } else {
+              setStatus("failed");
+              setStatusText("Falha na sinalização WebSocket");
+            }
+          }
+        };
+
+        ws.onclose = () => {
+          if (!cancelled) {
+            if (pcRef.current?.connectionState === "connected") {
+              setStatus("connected");
+              setStatusText("Sessão ativa; sinalização encerrada.");
+            } else {
+              setStatus("disconnected");
+              setStatusText("Sinalização encerrada. Reconecte para continuar.");
+            }
           }
         };
 
@@ -150,9 +209,10 @@ export default function RemoteSessionTab({
               URL.revokeObjectURL(lastObjectUrlRef.current);
             }
             lastObjectUrlRef.current = nextUrl;
+            setHasFrame(true);
           };
 
-          // Canal dedicado de mouse, teclado e scroll
+          // Canal dedicado de mouse, teclado e scroll.
           dcInputRef.current = pc.createDataChannel("input");
 
           pc.onconnectionstatechange = async () => {
@@ -239,7 +299,15 @@ export default function RemoteSessionTab({
           if (!pc) return;
           const msg = JSON.parse(ev.data);
 
-          if (msg.tipo === "answer") {
+          if (msg.tipo === "error") {
+            const code = typeof msg.dados?.code === "string" ? msg.dados.code : "";
+            setStatus("failed");
+            setStatusText(
+              code === "peer_offline"
+                ? "Host offline: confirme que o agente está conectado."
+                : "A sinalização recusou a conexão. Tente reconectar."
+            );
+          } else if (msg.tipo === "answer") {
             await pc.setRemoteDescription(msg.dados);
             while (pendingIce.length > 0) {
               const cand = pendingIce.shift();
@@ -270,73 +338,103 @@ export default function RemoteSessionTab({
     };
   }, [hostId, forceRelay, reconnectSeq, cleanup]);
 
-  // Captura teclado apenas quando esta aba de sessão está em foco
+  // Captura teclado apenas quando esta aba de sessão está em foco.
   useEffect(() => {
     if (!isActive) return;
 
+    const isLocalControl = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.closest("input, textarea, select, button, a, [data-local-control]") !== null);
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      const tag = (document.activeElement as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (isLocalControl(e.target) || e.repeat || e.key === "Tab" || e.key === "Escape") return;
       if (!dcInputRef.current || dcInputRef.current.readyState !== "open") return;
+      const code = e.code || e.key;
+      if (pressedKeysRef.current.has(code)) return;
       e.preventDefault();
-      sendInput({ tipo: "tecla", tecla: e.key });
+      const pressed = { key: e.key, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey };
+      pressedKeysRef.current.set(code, pressed);
+      sendInput({ tipo: "key_down", ...pressed });
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, sendInput]);
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const code = e.code || e.key;
+      const pressed = pressedKeysRef.current.get(code);
+      if (!pressed) return;
+      e.preventDefault();
+      sendInput({ tipo: "key_up", ...pressed });
+      pressedKeysRef.current.delete(code);
+    };
 
-  const sendMouse = (tipo: string, e: React.MouseEvent<HTMLImageElement>) => {
+    const handleWindowBlur = () => releaseInputs();
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleWindowBlur);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleWindowBlur);
+      releaseInputs();
+    };
+  }, [isActive, releaseInputs, sendInput]);
+
+  const getMouseCoordinates = (e: React.PointerEvent<HTMLImageElement>) => {
     const img = imgRef.current;
-    if (!img) return;
+    if (!img) return null;
     const rect = img.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
+    if (rect.width === 0 || rect.height === 0) return null;
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
-    sendInput({ tipo, x, y });
+    return { x, y };
   };
 
-  const badgeColor =
-    status === "connected"
-      ? "#15803d"
-      : status === "connecting"
-        ? "#b45309"
-        : "#b91c1c";
+  const mouseButton = (button: number) => {
+    if (button === 0) return "left";
+    if (button === 1) return "middle";
+    if (button === 2) return "right";
+    return null;
+  };
+
+  const sendPointerUp = (e: React.PointerEvent<HTMLImageElement>) => {
+    const pressed = pressedButtonsRef.current.get(e.pointerId);
+    if (!pressed) return;
+    const coordinates = getMouseCoordinates(e) ?? pressed;
+    sendInput({
+      tipo: "mouse_up",
+      botao: pressed.button,
+      x: coordinates.x,
+      y: coordinates.y,
+    });
+    pressedButtonsRef.current.delete(e.pointerId);
+  };
+
+  const stageMessage = status === "connected"
+    ? "Aguardando imagem do host"
+    : status === "failed"
+      ? "Não foi possível conectar"
+      : status === "disconnected"
+        ? "A conexão foi interrompida"
+        : statusText;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 58px)" }}>
-      {/* Barra de controle da sessão */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "8px 16px",
-          backgroundColor: "#0b1120",
-          borderBottom: "1px solid #1e293b",
-          fontSize: 13,
-          gap: 12,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <strong>{hostId}</strong>
-          {hostname && <span style={{ color: "#64748b" }}>({hostname})</span>}
-          <span
-            style={{
-              padding: "2px 10px",
-              borderRadius: 999,
-              backgroundColor: badgeColor,
-              color: "#fff",
-              fontSize: 12,
-            }}
-          >
+    <div className="remote-session">
+      <header className="remote-toolbar">
+        <div className="remote-toolbar__device">
+          <span className="device-avatar" aria-hidden="true">{hostId.slice(0, 1).toUpperCase()}</span>
+          <span className="remote-toolbar__identity">
+            <strong>{hostId}</strong>
+            <small>{hostname || "Sessão de suporte remoto"}</small>
+          </span>
+          <span className={`remote-status remote-status--${status}`}>
+            <span className={`status-dot${status === "connecting" ? " status-dot--busy" : ""}`} />
             {statusText}
           </span>
-          <span style={{ color: "#94a3b8", fontSize: 12 }}>Rota: {routeLabel}</span>
+          <span className="remote-route">Rota<strong>{routeLabel}</strong></span>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+        <div className="remote-toolbar__actions">
+          <label className="remote-toggle">
             <input
               type="checkbox"
               checked={forceRelay}
@@ -344,75 +442,59 @@ export default function RemoteSessionTab({
             />
             Forçar TURN
           </label>
-          <button
-            onClick={() => setReconnectSeq((n) => n + 1)}
-            style={{
-              padding: "4px 12px",
-              borderRadius: 6,
-              border: "1px solid #475569",
-              backgroundColor: "#1e293b",
-              color: "#f8fafc",
-              cursor: "pointer",
-              fontSize: 12,
-            }}
-          >
-            Reconectar
+          <button className="button button--secondary button--compact" onClick={() => setReconnectSeq((n) => n + 1)}>
+            ↻ Reconectar
           </button>
-          <button
-            onClick={onClose}
-            style={{
-              padding: "4px 12px",
-              borderRadius: 6,
-              border: "none",
-              backgroundColor: "#dc2626",
-              color: "#fff",
-              cursor: "pointer",
-              fontSize: 12,
-              fontWeight: 600,
-            }}
-          >
-            Encerrar Sessão
-          </button>
+          <button className="button remote-close button--compact" onClick={onClose}>Encerrar sessão</button>
         </div>
-      </div>
+      </header>
 
-      {/* Área de visualização remota */}
-      <div
-        style={{
-          flex: 1,
-          backgroundColor: "#020617",
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          overflow: "hidden",
-        }}
-      >
+      <div className="remote-stage" aria-live="polite">
+        {!hasFrame && (
+          <div className={`remote-empty${status === "failed" || status === "disconnected" ? " remote-empty--error" : ""}`} role="status">
+            <span className="remote-empty__icon" aria-hidden="true">{status === "connected" ? "◌" : "↗"}</span>
+            <strong>{stageMessage}</strong>
+            <span>
+              {status === "failed" || status === "disconnected"
+                ? "Confira a conexão do host ou tente reconectar."
+                : "A tela será exibida aqui assim que o host estiver pronto."}
+            </span>
+          </div>
+        )}
         <img
           ref={imgRef}
+          className={hasFrame ? "remote-screen" : "remote-screen remote-screen--hidden"}
+          tabIndex={0}
           draggable={false}
           alt={`Tela remota de ${hostId}`}
-          style={{
-            maxWidth: "100%",
-            maxHeight: "100%",
-            objectFit: "contain",
-            cursor: "crosshair",
-            userSelect: "none",
-          }}
-          onMouseMove={(e) => {
+          onPointerMove={(e) => {
+            const coordinates = getMouseCoordinates(e);
+            if (!coordinates) return;
+            for (const [pointerId, pressed] of pressedButtonsRef.current) {
+              if (pointerId === e.pointerId) {
+                pressedButtonsRef.current.set(pointerId, { ...pressed, ...coordinates });
+              }
+            }
             const now = Date.now();
             if (now - lastMouseSentRef.current > 30) {
               lastMouseSentRef.current = now;
-              sendMouse("mover", e);
+              sendInput({ tipo: "mover", ...coordinates });
             }
           }}
-          onMouseDown={(e) => {
+          onPointerDown={(e) => {
+            const button = mouseButton(e.button);
+            const coordinates = getMouseCoordinates(e);
+            if (!button || !coordinates) return;
             e.preventDefault();
-            if (e.button === 0) sendMouse("clicar_esquerdo", e);
-            if (e.button === 2) sendMouse("clicar_direito", e);
+            e.currentTarget.setPointerCapture(e.pointerId);
+            pressedButtonsRef.current.set(e.pointerId, { button, ...coordinates });
+            sendInput({ tipo: "mouse_down", botao: button, ...coordinates });
           }}
+          onPointerUp={sendPointerUp}
+          onPointerCancel={sendPointerUp}
           onWheel={(e) => {
             e.preventDefault();
-            sendInput({ tipo: "mouse_wheel", delta: e.deltaY < 0 ? 120 : -120 });
+            sendInput({ tipo: "mouse_wheel", delta: e.deltaY < 0 ? 1 : -1 });
           }}
           onContextMenu={(e) => e.preventDefault()}
         />

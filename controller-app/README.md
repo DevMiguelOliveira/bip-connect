@@ -32,6 +32,7 @@ go vet ./...
 cd frontend
 npm ci
 npm audit --audit-level=high
+npm test
 npm run build
 cd ..
 

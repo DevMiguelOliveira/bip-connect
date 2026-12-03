@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminService } from "../bindings/changeme";
 import type { AuditLog, HostInfo, ManagedHost } from "../bindings/changeme/models";
 import RemoteSessionTab from "./components/RemoteSessionTab";
@@ -12,7 +12,9 @@ export default function App() {
   const [managedHosts, setManagedHosts] = useState<ManagedHost[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasToken, setHasToken] = useState(true);
   const [tokenInput, setTokenInput] = useState("");
@@ -20,9 +22,15 @@ export default function App() {
   const [showEnrollment, setShowEnrollment] = useState(false);
   const [enrollmentHostId, setEnrollmentHostId] = useState("");
   const [enrollmentHostname, setEnrollmentHostname] = useState("");
+  const [creatingEnrollment, setCreatingEnrollment] = useState(false);
   const [enrollmentCode, setEnrollmentCode] = useState("");
   const [enrollmentExpiresAt, setEnrollmentExpiresAt] = useState("");
   const [enrollmentError, setEnrollmentError] = useState<string | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [pendingRevocation, setPendingRevocation] = useState<ManagedHost | null>(null);
+  const [revokingHostId, setRevokingHostId] = useState<string | null>(null);
+  const revokeDialogRef = useRef<HTMLDialogElement | null>(null);
+  const refreshInFlightRef = useRef(false);
 
   const handleOpenSession = (host: HostInfo) => {
     setOpenSessions((prev) =>
@@ -36,14 +44,22 @@ export default function App() {
     setActiveTab((curr) => (curr === `session:${hostId}` ? "hosts" : curr));
   };
 
-  const refreshData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const refreshData = useCallback(async (silent = false) => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
+    setRefreshing(true);
     try {
       const cfg = await AdminService.GetConfig();
       setHasToken(cfg.hasToken);
       if (!cfg.hasToken) {
-        setLoading(false);
+        setHosts([]);
+        setAuditLogs([]);
+        setManagedHosts([]);
+        setLastUpdated("");
         return;
       }
 
@@ -56,6 +72,7 @@ export default function App() {
       setAuditLogs(logList ?? []);
       setManagedHosts(managedHostList ?? []);
       setLastUpdated(new Date().toLocaleTimeString("pt-BR"));
+      setError(null);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
@@ -64,30 +81,47 @@ export default function App() {
       }
     } finally {
       setLoading(false);
+      setRefreshing(false);
+      setHasLoaded(true);
+      refreshInFlightRef.current = false;
     }
   }, []);
 
   useEffect(() => {
     refreshData();
-    const timer = setInterval(refreshData, 10000);
+    const timer = setInterval(() => refreshData(true), 10000);
     return () => clearInterval(timer);
   }, [refreshData]);
 
+  useEffect(() => {
+    const dialog = revokeDialogRef.current;
+    if (!dialog) return;
+    if (pendingRevocation && !dialog.open) dialog.showModal();
+    if (!pendingRevocation && dialog.open) dialog.close();
+  }, [pendingRevocation]);
+
   const handleSaveToken = async () => {
     if (!tokenInput.trim()) return;
-    await AdminService.SetAuthToken(tokenInput.trim());
-    setTokenInput("");
-    await refreshData();
+    setError(null);
+    try {
+      await AdminService.SetAuthToken(tokenInput.trim());
+      setTokenInput("");
+      await refreshData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleCreateEnrollment = async () => {
     setEnrollmentError(null);
     setEnrollmentCode("");
+    setCodeCopied(false);
     if (!enrollmentHostId.trim()) {
       setEnrollmentError("Informe um ID único para o host.");
       return;
     }
 
+    setCreatingEnrollment(true);
     try {
       const enrollment = await AdminService.CreateHostEnrollment(
         enrollmentHostId.trim(),
@@ -99,6 +133,8 @@ export default function App() {
       );
     } catch (err) {
       setEnrollmentError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreatingEnrollment(false);
     }
   };
 
@@ -106,20 +142,29 @@ export default function App() {
     if (!enrollmentCode) return;
     try {
       await navigator.clipboard.writeText(enrollmentCode);
+      setCodeCopied(true);
     } catch {
+      setCodeCopied(false);
       setEnrollmentError("Não foi possível copiar. Selecione e copie o código manualmente.");
     }
   };
 
-  const handleRevokeHost = async (host: ManagedHost) => {
-    if (host.status === "revoked") return;
-    if (!window.confirm(`Revogar o acesso de ${host.id}? O host será desconectado.`)) return;
+  const requestHostRevocation = (host: ManagedHost) => {
+    if (host.status === "revoked" || !hasToken) return;
+    setPendingRevocation(host);
+  };
 
+  const confirmHostRevocation = async () => {
+    if (!pendingRevocation) return;
+    setRevokingHostId(pendingRevocation.id);
     try {
-      await AdminService.RevokeHost(host.id);
+      await AdminService.RevokeHost(pendingRevocation.id);
+      setPendingRevocation(null);
       await refreshData();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRevokingHostId(null);
     }
   };
 
@@ -134,345 +179,363 @@ export default function App() {
     );
   }, [hosts, search]);
 
+  const isSessionActive = activeTab.startsWith("session:");
+  const canManageHosts = hasLoaded && hasToken && !error;
+  const syncStatus = loading && !hasLoaded
+    ? "Carregando dados"
+    : refreshing
+      ? "Sincronizando"
+      : error
+        ? "Falha na sincronização"
+        : hasToken
+          ? lastUpdated ? `Atualizado ${lastUpdated}` : "Pronto"
+          : "Autenticação pendente";
+  const visibleCount = (count: number) => hasLoaded && hasToken && !error ? count : "—";
+
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        backgroundColor: "#0f172a",
-        color: "#f8fafc",
-        fontFamily: "system-ui, -apple-system, sans-serif",
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      {/* Cabeçalho principal */}
-      <header
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "14px 24px",
-          backgroundColor: "#1e293b",
-          borderBottom: "1px solid #334155",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <strong style={{ fontSize: 18, letterSpacing: "-0.02em" }}>
-            Bip Connect Admin
-          </strong>
-          <nav style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+    <div className="admin-app">
+      <header className="topbar">
+        <div className="topbar__inner">
+          <div className="brand">
+            <span className="brand__mark" aria-hidden="true">B</span>
+            <span className="brand__copy">
+              <strong>Bip Connect</strong>
+              <small>Central de suporte</small>
+            </span>
+          </div>
+
+          <nav className="primary-nav" aria-label="Navegação principal">
             <button
+              className={`nav-item${activeTab === "hosts" ? " nav-item--active" : ""}`}
               onClick={() => setActiveTab("hosts")}
-              style={navButtonStyle(activeTab === "hosts")}
+              aria-current={activeTab === "hosts" ? "page" : undefined}
             >
-              Lojas Online ({hosts.length})
+              <span className="nav-item__icon" aria-hidden="true">◫</span>
+              Hosts <span className="nav-item__count">{visibleCount(hosts.length)}</span>
             </button>
             <button
+              className={`nav-item${activeTab === "audit" ? " nav-item--active" : ""}`}
               onClick={() => setActiveTab("audit")}
-              style={navButtonStyle(activeTab === "audit")}
+              aria-current={activeTab === "audit" ? "page" : undefined}
             >
-              Auditoria ({auditLogs.length})
+              <span className="nav-item__icon" aria-hidden="true">≡</span>
+              Auditoria
             </button>
             {openSessions.map((session) => {
               const tabKey: ActiveTab = `session:${session.id}`;
               return (
                 <button
                   key={session.id}
+                  className={`nav-item${activeTab === tabKey ? " nav-item--active" : ""}`}
                   onClick={() => setActiveTab(tabKey)}
-                  style={navButtonStyle(activeTab === tabKey)}
+                  aria-current={activeTab === tabKey ? "page" : undefined}
+                  title={`Sessão remota: ${session.id}`}
                 >
-                  🖥 {session.id}
+                  <span className="nav-item__icon" aria-hidden="true">↗</span>
+                  {session.id}
                 </button>
               );
             })}
           </nav>
-        </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          {lastUpdated && (
-            <span style={{ fontSize: 12, color: "#94a3b8" }}>
-              Atualizado às {lastUpdated}
+          <div className="topbar__actions">
+            <span className="sync-status">
+              <span className={`status-dot${refreshing ? " status-dot--busy" : ""}${error ? " status-dot--error" : ""}`} />
+              <span aria-live="polite">{syncStatus}</span>
             </span>
-          )}
-          <button
-            onClick={refreshData}
-            disabled={loading}
-            style={{
-              padding: "6px 14px",
-              borderRadius: 6,
-              border: "1px solid #475569",
-              backgroundColor: "#0f172a",
-              color: "#f8fafc",
-              cursor: "pointer",
-              fontSize: 13,
-            }}
-          >
-            {loading ? "Atualizando..." : "Atualizar"}
-          </button>
+            <button className="button button--secondary button--compact" onClick={() => refreshData()} disabled={refreshing}>
+              <span aria-hidden="true">↻</span>
+              Atualizar
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Conteúdo principal (Lojas Online e Auditoria) */}
       <main
-        style={{
-          padding: 24,
-          flex: 1,
-          display: activeTab.startsWith("session:") ? "none" : "block",
-        }}
+        className={`page-shell${isSessionActive ? " page-shell--hidden" : ""}`}
+        aria-busy={loading || (!hasLoaded && refreshing)}
       >
         {!hasToken && (
-          <div
-            style={{
-              backgroundColor: "#1e293b",
-              border: "1px solid #f59e0b",
-              borderRadius: 8,
-              padding: 16,
-              marginBottom: 20,
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-            }}
-          >
-            <span style={{ fontSize: 14, color: "#fcd34d" }}>
-              Variável BIP_AUTH_TOKEN não detectada. Informe o token da sessão:
-            </span>
-            <input
-              type="password"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="Cole o SIGNAL_AUTH_TOKEN"
-              style={{
-                flex: 1,
-                maxWidth: 360,
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: "1px solid #475569",
-                backgroundColor: "#0f172a",
-                color: "#fff",
-              }}
-            />
-            <button onClick={handleSaveToken} style={primaryButtonStyle}>
-              Autenticar
-            </button>
-          </div>
+          <section className="notice notice--warning" aria-label="Autenticação necessária">
+            <div className="notice__copy">
+              <strong>Autenticação necessária</strong>
+              <span>Informe o token do controller para acessar os dados do ambiente.</span>
+            </div>
+            <div className="inline-form">
+              <input
+                type="password"
+                value={tokenInput}
+                onChange={(event) => setTokenInput(event.target.value)}
+                placeholder="Token do controller"
+                aria-label="Token do controller"
+              />
+              <button
+                className="button button--primary"
+                onClick={handleSaveToken}
+                disabled={!tokenInput.trim()}
+              >
+                Autenticar
+              </button>
+            </div>
+          </section>
         )}
 
-        {error && (
-          <div
-            style={{
-              backgroundColor: "#450a0a",
-              border: "1px solid #dc2626",
-              color: "#fecaca",
-              padding: "10px 14px",
-              borderRadius: 8,
-              marginBottom: 16,
-              fontSize: 13,
-            }}
-          >
-            {error}
-          </div>
-        )}
+        {error && <div className="notice notice--error" role="alert">{error}</div>}
 
         {activeTab === "hosts" ? (
-          <section>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 16,
-              }}
-            >
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filtrar por ID da loja ou hostname..."
-                style={{
-                  width: 340,
-                  padding: "8px 12px",
-                  borderRadius: 6,
-                  border: "1px solid #334155",
-                  backgroundColor: "#1e293b",
-                  color: "#f8fafc",
-                  fontSize: 14,
-                }}
-              />
-              <span style={{ fontSize: 13, color: "#94a3b8" }}>
-                Exibindo {filteredHosts.length} de {hosts.length} endpoints online
-              </span>
+          <section className="content-section">
+            <div className="page-heading">
+              <div>
+                <p className="eyebrow">VISÃO GERAL</p>
+                <h1>Hosts</h1>
+                <p className="page-heading__description">Gerencie dispositivos e inicie atendimentos remotos.</p>
+              </div>
               <button
+                className="button button--primary"
+                disabled={!canManageHosts}
+                title={!hasLoaded
+                  ? "Aguarde a sincronização inicial."
+                  : !hasToken
+                    ? "Informe o token do controller para gerenciar hosts."
+                    : undefined}
                 onClick={() => {
                   setShowEnrollment((open) => !open);
                   setEnrollmentError(null);
                 }}
-                style={primaryButtonStyle}
               >
+                <span className="button__plus" aria-hidden="true">+</span>
                 Adicionar host
               </button>
             </div>
 
+            <div className="metrics-grid">
+              <article className="metric-card">
+                <span className="metric-card__label">Hosts online</span>
+                <strong className="metric-card__value">{visibleCount(hosts.length)}</strong>
+                <span className="metric-card__hint"><span className="status-dot" /> Disponíveis para conexão</span>
+              </article>
+              <article className="metric-card">
+                <span className="metric-card__label">Hosts cadastrados</span>
+                <strong className="metric-card__value">{visibleCount(managedHosts.length)}</strong>
+                <span className="metric-card__hint">Dispositivos vinculados</span>
+              </article>
+              <article className="metric-card">
+                <span className="metric-card__label">Sessões registradas</span>
+                <strong className="metric-card__value">{visibleCount(auditLogs.length)}</strong>
+                <span className="metric-card__hint">Eventos de atendimento</span>
+              </article>
+            </div>
+
             {showEnrollment && (
-              <div
-                style={{
-                  backgroundColor: "#1e293b",
-                  border: "1px solid #334155",
-                  borderRadius: 6,
-                  padding: 16,
-                  marginBottom: 16,
-                }}
-              >
-                <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>Vincular novo host</h3>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "end" }}>
-                  <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#cbd5e1" }}>
-                    ID único do host
+              <section className="panel enrollment-panel">
+                <div className="panel__heading">
+                  <div>
+                    <h2>Vincular novo host</h2>
+                    <p>Gere um código de uso único para instalar o agente.</p>
+                  </div>
+                  <button type="button" className="icon-button" onClick={() => setShowEnrollment(false)} aria-label="Fechar cadastro">×</button>
+                </div>
+                <form
+                  className="enrollment-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleCreateEnrollment();
+                  }}
+                >
+                  <label className="field">
+                    <span>ID único do host</span>
                     <input
                       value={enrollmentHostId}
                       onChange={(event) => setEnrollmentHostId(event.target.value)}
                       placeholder="ex.: loja-02"
                       maxLength={64}
-                      style={enrollmentInputStyle}
+                      required
                     />
                   </label>
-                  <label style={{ display: "grid", gap: 5, fontSize: 12, color: "#cbd5e1" }}>
-                    Identificação do cliente (opcional)
+                  <label className="field">
+                    <span>Identificação <em>Opcional</em></span>
                     <input
                       value={enrollmentHostname}
                       onChange={(event) => setEnrollmentHostname(event.target.value)}
                       placeholder="ex.: computador do caixa"
                       maxLength={128}
-                      style={enrollmentInputStyle}
                     />
                   </label>
-                  <button onClick={handleCreateEnrollment} style={primaryButtonStyle}>
-                    Gerar código de instalação
+                  <button className="button button--primary" type="submit" disabled={!canManageHosts || creatingEnrollment}>
+                    {creatingEnrollment ? "Gerando código..." : "Gerar código"}
                   </button>
-                </div>
-                {enrollmentError && (
-                  <p role="alert" style={{ color: "#fca5a5", fontSize: 13 }}>
-                    {enrollmentError}
-                  </p>
-                )}
+                </form>
+                {enrollmentError && <p className="inline-error" role="alert">{enrollmentError}</p>}
                 {enrollmentCode && (
-                  <div style={{ marginTop: 14 }}>
-                    <p style={{ margin: "0 0 8px", fontSize: 13 }}>
-                      Código de uso único. Expira às {enrollmentExpiresAt}; copie-o agora.
-                    </p>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                      <input
-                        readOnly
-                        value={enrollmentCode}
-                        onFocus={(event) => event.currentTarget.select()}
-                        aria-label="Código de instalação"
-                        style={{ ...enrollmentInputStyle, width: 360 }}
-                      />
-                      <button onClick={handleCopyEnrollmentCode} style={secondaryButtonStyle}>
-                        Copiar código
+                  <div className="enrollment-code">
+                    <div>
+                      <strong>Código de instalação</strong>
+                      <p>Uso único · expira às {enrollmentExpiresAt}</p>
+                    </div>
+                    <input
+                      readOnly
+                      value={enrollmentCode}
+                      onFocus={(event) => event.currentTarget.select()}
+                      aria-label="Código de instalação"
+                    />
+                    <div className="enrollment-code__actions">
+                      <button className="button button--secondary" onClick={handleCopyEnrollmentCode}>
+                        {codeCopied ? "Código copiado" : "Copiar código"}
                       </button>
+                      {codeCopied && <span className="copy-feedback" role="status">Pronto para colar no host.</span>}
                     </div>
                   </div>
                 )}
-              </div>
+              </section>
             )}
 
-            <div style={tableContainerStyle}>
-              <table style={tableStyle}>
-                <thead>
-                  <tr style={{ backgroundColor: "#1e293b", textAlign: "left" }}>
-                    <th style={thStyle}>ID da Loja</th>
-                    <th style={thStyle}>Hostname</th>
-                    <th style={thStyle}>Conectado desde</th>
-                    <th style={thStyle}>Status</th>
-                    <th style={thStyle}>Ação</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredHosts.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        style={{ padding: 24, textAlign: "center", color: "#64748b" }}
-                      >
-                        Nenhum Bip Connect Host online encontrado.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredHosts.map((host) => (
-                      <tr key={host.id} style={{ borderTop: "1px solid #1e293b" }}>
-                        <td style={tdStyle}>
-                          <strong>{host.id}</strong>
-                        </td>
-                        <td style={tdStyle}>{host.hostname || "—"}</td>
-                        <td style={tdStyle}>
-                          {host.connectedAt
-                            ? new Date(host.connectedAt).toLocaleString("pt-BR")
-                            : "—"}
-                        </td>
-                        <td style={tdStyle}>
-                          <span
-                            style={{
-                              padding: "2px 8px",
-                              borderRadius: 999,
-                              fontSize: 12,
-                              backgroundColor: "#14532d",
-                              color: "#86efac",
-                            }}
-                          >
-                            {host.status || "online"}
-                          </span>
-                        </td>
-                        <td style={tdStyle}>
-                          <button
-                            onClick={() => handleOpenSession(host)}
-                            style={primaryButtonStyle}
-                          >
-                            Conectar
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <section style={{ marginTop: 28 }}>
-              <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>Hosts cadastrados</h2>
-              <div style={tableContainerStyle}>
-                <table style={tableStyle}>
+            <section className="panel">
+              <div className="panel__heading panel__heading--table">
+                <div>
+                  <h2>Dispositivos online</h2>
+                  <p>{visibleCount(filteredHosts.length)} de {visibleCount(hosts.length)} hosts disponíveis</p>
+                </div>
+                <label className="search-field">
+                  <span className="search-field__icon" aria-hidden="true">⌕</span>
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Buscar por ID ou identificação"
+                    aria-label="Buscar hosts"
+                  />
+                </label>
+              </div>
+              <div className="table-scroll">
+                <table className="data-table">
                   <thead>
-                    <tr style={{ backgroundColor: "#1e293b", textAlign: "left" }}>
-                      <th style={thStyle}>ID</th>
-                      <th style={thStyle}>Identificação</th>
-                      <th style={thStyle}>Cadastrado em</th>
-                      <th style={thStyle}>Estado</th>
-                      <th style={thStyle}>Ação</th>
+                    <tr>
+                      <th>Dispositivo</th>
+                      <th>Conectado desde</th>
+                      <th>Status</th>
+                      <th className="table-action-column">Ação</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {managedHosts.length === 0 ? (
+                    {!hasLoaded ? (
                       <tr>
-                        <td colSpan={5} style={{ padding: 20, color: "#64748b" }}>
-                          Nenhum host cadastrado.
+                        <td colSpan={4}>
+                          <div className="table-state" role="status">
+                            <span className="loading-spinner" aria-hidden="true" />
+                            Carregando hosts online...
+                          </div>
+                        </td>
+                      </tr>
+                    ) : filteredHosts.length === 0 ? (
+                      <tr>
+                        <td colSpan={4}>
+                          <div className="empty-state">
+                            <span className="empty-state__icon" aria-hidden="true">⌁</span>
+                            <strong>
+                              {!hasToken
+                                ? "Autenticação necessária"
+                                : search
+                                  ? "Nenhum resultado encontrado"
+                                  : error
+                                    ? "Não foi possível carregar os hosts"
+                                    : "Nenhum host online"}
+                            </strong>
+                            <span>
+                              {!hasToken
+                                ? "Informe o token do controller acima para carregar e administrar os dispositivos."
+                                : search
+                                  ? "Tente outro ID ou identificação."
+                                  : error
+                                    ? "Verifique a conexão e tente atualizar novamente."
+                                    : managedHosts.length === 0
+                                      ? "Cadastre o primeiro dispositivo para iniciar um atendimento."
+                                      : "Os dispositivos cadastrados aparecerão aqui quando estiverem conectados."}
+                            </span>
+                            {!search && !error && hasToken && managedHosts.length === 0 && (
+                              <button
+                                className="button button--secondary button--compact"
+                                disabled={!canManageHosts}
+                                onClick={() => setShowEnrollment(true)}
+                              >
+                                Adicionar primeiro host
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ) : filteredHosts.map((host) => (
+                      <tr key={host.id}>
+                        <td>
+                          <div className="device-cell">
+                            <span className="device-avatar" aria-hidden="true">{host.id.slice(0, 1).toUpperCase()}</span>
+                            <span><strong>{host.id}</strong><small>{host.hostname || "Sem identificação"}</small></span>
+                          </div>
+                        </td>
+                        <td>{host.connectedAt ? new Date(host.connectedAt).toLocaleString("pt-BR") : "—"}</td>
+                        <td><span className="badge badge--online"><span className="status-dot" />{host.status || "Online"}</span></td>
+                        <td className="table-action-column">
+                          <button className="button button--primary button--compact" onClick={() => handleOpenSession(host)}>Conectar</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="panel">
+              <div className="panel__heading">
+                <div>
+                  <h2>Hosts cadastrados</h2>
+                  <p>Dispositivos autorizados neste ambiente.</p>
+                </div>
+              </div>
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Dispositivo</th><th>Cadastrado em</th><th>Estado</th><th className="table-action-column">Ação</th></tr>
+                  </thead>
+                  <tbody>
+                    {!hasLoaded ? (
+                      <tr>
+                        <td colSpan={4}>
+                          <div className="table-state" role="status">
+                            <span className="loading-spinner" aria-hidden="true" />
+                            Carregando dispositivos cadastrados...
+                          </div>
+                        </td>
+                      </tr>
+                    ) : managedHosts.length === 0 ? (
+                      <tr>
+                        <td colSpan={4}>
+                          <div className="empty-state empty-state--small">
+                            <strong>
+                              {!hasToken
+                                ? "Autenticação necessária"
+                                : error
+                                  ? "Não foi possível carregar os dispositivos"
+                                  : "Nenhum host cadastrado"}
+                            </strong>
+                            <span>
+                              {!hasToken
+                                ? "Informe o token do controller acima para consultar os dispositivos."
+                                : error
+                                  ? "Atualize a lista após verificar a conexão."
+                                  : "Adicione um host para começar."}
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     ) : managedHosts.map((host) => (
-                      <tr key={host.id} style={{ borderTop: "1px solid #1e293b" }}>
-                        <td style={tdStyle}><strong>{host.id}</strong></td>
-                        <td style={tdStyle}>{host.hostname || "—"}</td>
-                        <td style={tdStyle}>
-                          {host.createdAt ? new Date(host.createdAt).toLocaleString("pt-BR") : "—"}
-                        </td>
-                        <td style={tdStyle}>{host.status}</td>
-                        <td style={tdStyle}>
+                      <tr key={host.id}>
+                        <td><div className="device-cell"><span className="device-avatar device-avatar--muted" aria-hidden="true">{host.id.slice(0, 1).toUpperCase()}</span><span><strong>{host.id}</strong><small>{host.hostname || "Sem identificação"}</small></span></div></td>
+                        <td>{host.createdAt ? new Date(host.createdAt).toLocaleString("pt-BR") : "—"}</td>
+                        <td><span className={`badge ${host.status === "revoked" ? "badge--revoked" : "badge--neutral"}`}>{host.status === "revoked" ? "Revogado" : host.status}</span></td>
+                        <td className="table-action-column">
                           <button
-                            onClick={() => handleRevokeHost(host)}
-                            disabled={host.status === "revoked"}
-                            style={{
-                              ...secondaryButtonStyle,
-                              color: host.status === "revoked" ? "#94a3b8" : "#fecaca",
-                              cursor: host.status === "revoked" ? "not-allowed" : "pointer",
-                            }}
+                            className="button button--danger-ghost button--compact"
+                            onClick={() => requestHostRevocation(host)}
+                            disabled={host.status === "revoked" || !hasToken}
                           >
                             {host.status === "revoked" ? "Revogado" : "Revogar"}
                           </button>
@@ -485,64 +548,75 @@ export default function App() {
             </section>
           </section>
         ) : (
-          <section>
-            <div style={tableContainerStyle}>
-              <table style={tableStyle}>
-                <thead>
-                  <tr style={{ backgroundColor: "#1e293b", textAlign: "left" }}>
-                    <th style={thStyle}>Sessão</th>
-                    <th style={thStyle}>Técnico</th>
-                    <th style={thStyle}>Loja (Host)</th>
-                    <th style={thStyle}>Início</th>
-                    <th style={thStyle}>Término</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {auditLogs.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        style={{ padding: 24, textAlign: "center", color: "#64748b" }}
-                      >
-                        Nenhum registro de auditoria encontrado.
-                      </td>
-                    </tr>
-                  ) : (
-                    auditLogs.map((log) => (
-                      <tr
-                        key={log.session_id}
-                        style={{ borderTop: "1px solid #1e293b" }}
-                      >
-                        <td style={tdStyle}>{log.session_id}</td>
-                        <td style={tdStyle}>{log.controller_id}</td>
-                        <td style={tdStyle}>
-                          <strong>{log.host_id}</strong>
-                        </td>
-                        <td style={tdStyle}>
-                          {log.started_at
-                            ? new Date(log.started_at).toLocaleString("pt-BR")
-                            : "—"}
-                        </td>
-                        <td style={tdStyle}>
-                          {log.ended_at
-                            ? new Date(log.ended_at).toLocaleString("pt-BR")
-                            : "Em andamento"}
+          <section className="content-section">
+            <div className="page-heading">
+              <div>
+                <p className="eyebrow">ATIVIDADE</p>
+                <h1>Auditoria</h1>
+                <p className="page-heading__description">Histórico de sessões e atendimentos remotos.</p>
+              </div>
+              <span className="heading-count">{visibleCount(auditLogs.length)} registros</span>
+            </div>
+            <section className="panel">
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Sessão</th><th>Técnico</th><th>Host</th><th>Início</th><th>Término</th></tr>
+                  </thead>
+                  <tbody>
+                    {!hasLoaded ? (
+                      <tr>
+                        <td colSpan={5}>
+                          <div className="table-state" role="status">
+                            <span className="loading-spinner" aria-hidden="true" />
+                            Carregando auditoria...
+                          </div>
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ) : auditLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5}>
+                          <div className="empty-state">
+                            <span className="empty-state__icon" aria-hidden="true">≡</span>
+                            <strong>
+                              {!hasToken
+                                ? "Autenticação necessária"
+                                : error
+                                  ? "Não foi possível carregar a auditoria"
+                                  : "Nenhuma atividade registrada"}
+                            </strong>
+                            <span>
+                              {!hasToken
+                                ? "Informe o token do controller acima para consultar a auditoria."
+                                : error
+                                  ? "Tente atualizar após verificar a conexão."
+                                  : "As sessões concluídas aparecerão aqui."}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    ) : auditLogs.map((log) => (
+                      <tr key={log.session_id}>
+                        <td><strong className="table-mono">{log.session_id}</strong></td>
+                        <td>{log.controller_id}</td>
+                        <td><strong>{log.host_id}</strong></td>
+                        <td>{log.started_at ? new Date(log.started_at).toLocaleString("pt-BR") : "—"}</td>
+                        <td>{log.ended_at ? new Date(log.ended_at).toLocaleString("pt-BR") : <span className="badge badge--online">Em andamento</span>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </section>
         )}
+        <footer className="app-footer">Bip Connect <span>·</span> Painel administrativo</footer>
       </main>
 
-      {/* Sessões WebRTC ativas (preservadas em segundo plano ao trocar de aba) */}
       {openSessions.map((session) => {
         const isActive = activeTab === `session:${session.id}`;
         return (
-          <div key={session.id} style={{ display: isActive ? "block" : "none" }}>
+          <div key={session.id} className={isActive ? "session-view" : "session-view session-view--hidden"}>
             <RemoteSessionTab
               hostId={session.id}
               hostname={session.hostname}
@@ -552,71 +626,48 @@ export default function App() {
           </div>
         );
       })}
+
+      <dialog
+        ref={revokeDialogRef}
+        className="confirm-dialog"
+        aria-labelledby="revoke-dialog-title"
+        aria-describedby="revoke-dialog-description"
+        onCancel={(event) => {
+          event.preventDefault();
+          if (revokingHostId === null) setPendingRevocation(null);
+        }}
+        onClose={() => setPendingRevocation(null)}
+      >
+        {pendingRevocation && (
+          <>
+            <span className="confirm-dialog__icon" aria-hidden="true">!</span>
+            <h2 id="revoke-dialog-title">Revogar acesso do host?</h2>
+            <p id="revoke-dialog-description">
+              <strong>{pendingRevocation.id}</strong> será desconectado e não poderá iniciar novas sessões.
+              Você poderá cadastrá-lo novamente depois.
+            </p>
+            <div className="confirm-dialog__actions">
+              <button
+                type="button"
+                className="button button--secondary"
+                autoFocus
+                onClick={() => setPendingRevocation(null)}
+                disabled={revokingHostId !== null}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="button button--danger"
+                onClick={() => void confirmHostRevocation()}
+                disabled={revokingHostId === pendingRevocation.id}
+              >
+                {revokingHostId === pendingRevocation.id ? "Revogando..." : "Revogar host"}
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
     </div>
   );
 }
-
-function navButtonStyle(active: boolean): React.CSSProperties {
-  return {
-    padding: "6px 14px",
-    borderRadius: 6,
-    border: "none",
-    backgroundColor: active ? "#2563eb" : "transparent",
-    color: active ? "#ffffff" : "#94a3b8",
-    fontWeight: 600,
-    cursor: "pointer",
-    fontSize: 13,
-  };
-}
-
-const primaryButtonStyle: React.CSSProperties = {
-  padding: "6px 14px",
-  borderRadius: 6,
-  border: "none",
-  backgroundColor: "#2563eb",
-  color: "#ffffff",
-  fontWeight: 600,
-  cursor: "pointer",
-  fontSize: 13,
-};
-
-const secondaryButtonStyle: React.CSSProperties = {
-  ...primaryButtonStyle,
-  backgroundColor: "#334155",
-};
-
-const enrollmentInputStyle: React.CSSProperties = {
-  minWidth: 220,
-  padding: "8px 10px",
-  borderRadius: 6,
-  border: "1px solid #475569",
-  backgroundColor: "#0f172a",
-  color: "#f8fafc",
-  fontSize: 13,
-};
-
-const tableContainerStyle: React.CSSProperties = {
-  border: "1px solid #1e293b",
-  borderRadius: 8,
-  overflow: "hidden",
-  backgroundColor: "#0b1120",
-};
-
-const tableStyle: React.CSSProperties = {
-  width: "100%",
-  borderCollapse: "collapse",
-  fontSize: 14,
-};
-
-const thStyle: React.CSSProperties = {
-  padding: "12px 16px",
-  fontSize: 12,
-  textTransform: "uppercase",
-  color: "#94a3b8",
-  letterSpacing: "0.04em",
-};
-
-const tdStyle: React.CSSProperties = {
-  padding: "12px 16px",
-  color: "#e2e8f0",
-};
