@@ -28,3 +28,11 @@ build/
 /app.js
 /index.html
 /styles.css
+
+# Dados de usuário e saída de build (não versionar)
+data/
+VALIDAR_BUILD_OUT.txt
+
+# Ícones na raiz (não versionar)
+*.ico
+*.png

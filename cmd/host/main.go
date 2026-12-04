@@ -95,6 +95,13 @@ func newHostAgent(id, hostname, signalingURL, authToken string, fileTransfer *fi
 	}
 }
 
+// Capturer retorna o captador de tela do host (usado para troca de monitor).
+func (a *hostAgent) Capturer() *capture.ScreenCapturer {
+	a.capturerMu.Lock()
+	defer a.capturerMu.Unlock()
+	return a.capturer
+}
+
 func defaultICEServers() []webrtc.ICEServer {
 	return []webrtc.ICEServer{
 		{
@@ -649,7 +656,17 @@ func (a *hostAgent) attachInputChannel(dc *webrtc.DataChannel) {
 
 func (a *hostAgent) attachFileChannel(dc *webrtc.DataChannel) {
 	dc.OnMessage(func(m webrtc.DataChannelMessage) {
-		slog.Info("mensagem recebida no DataChannel de arquivos", "tamanho", len(m.Data))
+		resposta, err := a.fileTransfer.ProcessarMensagemHost(m.Data)
+		if err != nil {
+			slog.Warn("falha ao processar mensagem de arquivo", "erro", err)
+			return
+		}
+		if resposta == nil {
+			return
+		}
+		if err := dc.Send(resposta); err != nil {
+			slog.Warn("falha ao enviar resposta de arquivo", "erro", err)
+		}
 	})
 }
 
@@ -738,6 +755,7 @@ func main() {
 	gerenteFT := filetransfer.NovoGerente(downloadDir, uploadDir, slog.Default())
 
 	agent := newHostAgent(hostID, defaultHostname, *signalingURL, authToken, gerenteFT)
+	gerenteFT.SetCapturer(agent.Capturer())
 
 	// Inicializa o cliente de auto-update e dispara verificação inicial e periódica.
 	updateClient := update.NovoClient("bip-host", appVersion, appChannel, defaultManifestURL)

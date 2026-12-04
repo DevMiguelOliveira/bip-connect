@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"golang.org/x/crypto/bcrypt"
@@ -22,13 +23,14 @@ var ErrUsuarioNaoEncontrado = errors.New("usuário não encontrado")
 // ErrSenhaInvalida é retornado quando a senha não confere.
 var ErrSenhaInvalida = errors.New("senha inválida")
 
-// defaultAdmin define o administrador padrão criado na primeira execução.
+// defaultLogin define o login sugerido para o primeiro administrador (apenas exibição/documentação).
+// A senha nunca é embarcada no código: deve ser fornecida via variáveis de ambiente
+// BIP_ADMIN_LOGIN e BIP_ADMIN_SENHA na primeira execução, ou definida pelo próprio administrador.
 const (
-	defaultLogin    = "admin"
-	defaultSenha    = "BipAdmin2026!"
-	defaultNome     = "Administrador"
-	defaultRole     = "admin"
-	usuariosFile    = "usuarios.json"
+	defaultLogin = "admin"
+	defaultNome  = "Administrador"
+	defaultRole  = "admin"
+	usuariosFile = "usuarios.json"
 )
 
 // Usuario representa uma conta de administrador.
@@ -78,8 +80,8 @@ func NovoGerente(diretorio string) (*Gerente, error) {
 	}
 
 	if len(g.usuarios) == 0 {
-		if err := g.criarAdminPadrao(); err != nil {
-			return nil, fmt.Errorf("criar admin padrão: %w", err)
+		if err := g.criarAdminSeConfigurado(); err != nil {
+			return nil, fmt.Errorf("criar admin inicial: %w", err)
 		}
 	}
 
@@ -138,23 +140,22 @@ func (g *Gerente) persist() error {
 	return nil
 }
 
-// criarAdminPadrao insere o administrador padrão se não existir nenhum usuário.
-func (g *Gerente) criarAdminPadrao() error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(defaultSenha), 12)
-	if err != nil {
-		return fmt.Errorf("gerar hash da senha padrão: %w", err)
+// criarAdminSeConfigurado cria o administrador inicial apenas quando as credenciais
+// foram fornecidas explicitamente via variáveis de ambiente BIP_ADMIN_LOGIN e
+// BIP_ADMIN_SENHA. Nunca embarca uma senha fixa no código.
+func (g *Gerente) criarAdminSeConfigurado() error {
+	login := strings.TrimSpace(os.Getenv("BIP_ADMIN_LOGIN"))
+	senha := os.Getenv("BIP_ADMIN_SENHA")
+	if login == "" || senha == "" {
+		// Nenhuma credencial configurada: inicia sem usuários. O primeiro admin
+		// deve ser criado pelo próprio responsável na instalação.
+		return nil
 	}
 
-	id := novoID()
-	g.usuarios[defaultLogin] = &Usuario{
-		ID:         id,
-		Login:      defaultLogin,
-		Nome:       defaultNome,
-		Role:       defaultRole,
-		Ativo:      true,
-		SenhaHash:  string(hash),
+	if _, err := g.Criar(login, defaultNome, defaultRole, senha); err != nil {
+		return fmt.Errorf("criar admin inicial: %w", err)
 	}
-	return g.persist()
+	return nil
 }
 
 // novoID gera um identificador curto aleatório.
@@ -346,12 +347,7 @@ func (g *Gerente) Remover(login string) error {
 	return g.persist()
 }
 
-// DefaultLogin retorna o login do administrador padrão (para documentação/exibição).
+// DefaultLogin retorna o login sugerido para o primeiro administrador (apenas documentação/exibição).
 func DefaultLogin() string {
 	return defaultLogin
-}
-
-// DefaultSenha retorna a senha padrão do administrador (apenas para primeira instalação).
-func DefaultSenha() string {
-	return defaultSenha
 }

@@ -119,7 +119,7 @@ Seguir o guia `installer/oracle/MIGRACAO_ORACLE.md`:
 
 4. **Firewall**: O instalador NSIS já adiciona regras de saída para os executáveis. Não libere portas de entrada desnecessárias.
 
-5. **Usuário admin padrão**: O instalador do admin cria usuário `admin` com senha `BipAdmin2026!`. **Altere esta senha no primeiro login.**
+5. **Usuário admin inicial**: não há senha embarcada. Defina `BIP_ADMIN_LOGIN` e `BIP_ADMIN_SENHA` via variáveis de ambiente antes da primeira execução; caso contrário, o sistema inicia sem usuários e o admin deve ser criado manualmente.
 
 ---
 

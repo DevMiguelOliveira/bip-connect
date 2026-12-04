@@ -91,10 +91,9 @@ export default function Login({
         {!isAdmin && (
           <div className="login-footer">
             <p className="default-credentials">
-              Primeiro acesso? Use:<br />
-              <strong>Usuário:</strong> admin<br />
-              <strong>Senha:</strong> BipAdmin2026!<br />
-              <small>Altere a senha após o primeiro login.</small>
+              Primeiro acesso? Defina o administrador inicial via variáveis de
+              ambiente <strong>BIP_ADMIN_LOGIN</strong> e
+              <strong>BIP_ADMIN_SENHA</strong> antes da primeira execução.
             </p>
           </div>
         )}

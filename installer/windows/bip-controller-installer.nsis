@@ -91,8 +91,8 @@ FunctionEnd
 !insertmacro MUI_VERSION "${APP_VERSION}"
 !insertmacro MUI_PUBLISHER "${APP_PUBLISHER}"
 
-LangString welcome_text ${LANG_PORTUGUESE} "Bem-vindo ao assistente de instalação do Bip Connect Admin.\n\nEste instalador irá instalar o painel administrativo Bip Connect Admin.\n\nUsuário padrão: admin | Senha: BipAdmin2026!"
+LangString welcome_text ${LANG_PORTUGUESE} "Bem-vindo ao assistente de instalação do Bip Connect Admin.\n\nEste instalador irá instalar o painel administrativo Bip Connect Admin.\n\nConfigure o administrador inicial via BIP_ADMIN_LOGIN e BIP_ADMIN_SENHA antes da primeira execução."
 !insertmacro MUI_TEXT WELCOME_PAGE_TEXT welcome_text
 
-LangString finish_text ${LANG_PORTUGUESE} "O Bip Connect Admin foi instalado com sucesso.\n\nAcesse com:\nUsuário: admin\nSenha: BipAdmin2026!\n\nAltere a senha após o primeiro login."
+LangString finish_text ${LANG_PORTUGUESE} "O Bip Connect Admin foi instalado com sucesso.\n\nDefina o administrador inicial via BIP_ADMIN_LOGIN e BIP_ADMIN_SENHA antes da primeira execução."
 !insertmacro MUI_TEXT FINISH_PAGE_TEXT finish_text
