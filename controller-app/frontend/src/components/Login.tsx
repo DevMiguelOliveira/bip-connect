@@ -3,6 +3,8 @@ import { authService } from "../authservice";
 
 export type LoginMode = "login" | "admin";
 
+type AnimState = "idle" | "success" | "error";
+
 export default function Login({
   onAuthenticated,
   mode = "login",
@@ -14,13 +16,16 @@ export default function Login({
   const [senhaInput, setSenhaInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [animState, setAnimState] = useState<AnimState>("idle");
 
   const handleSubmit = useCallback(
     async (event: React.FormEvent) => {
       event.preventDefault();
       setError("");
+      setAnimState("idle");
       if (!loginInput.trim() || !senhaInput.trim()) {
         setError("Preencha todos os campos obrigatórios.");
+        setAnimState("error");
         setLoading(false);
         return;
       }
@@ -28,6 +33,7 @@ export default function Login({
       try {
         const result = await authService.Login(loginInput.trim(), senhaInput);
         if (result.token) {
+          setAnimState("success");
           onAuthenticated(result.nome, result.role, result.login, result.permissoes ?? []);
         }
       } catch (err) {
@@ -37,6 +43,7 @@ export default function Login({
         } else {
           setError(message);
         }
+        setAnimState("error");
       } finally {
         setLoading(false);
       }
@@ -45,43 +52,56 @@ export default function Login({
   );
 
   const isAdmin = mode === "admin";
+  const markAria = animState === "success" ? "✓" : animState === "error" ? "!" : "B";
 
   return (
-    <div className="login-page">
+    <div className={`login-page${!isAdmin ? " login-page--main" : ""}`}>
       <div className="login-card">
-        <div className="login-header">
-          <span className="login-mark" aria-hidden="true">B</span>
+        <header
+          className={`login-header drag-region${animState !== "idle" ? ` login-header--${animState}` : ""}`}
+        >
+          <span className="login-mark" aria-hidden="true">{markAria}</span>
           <div>
             <h1>{isAdmin ? "Administração de Usuários" : "Bip Connect"}</h1>
             <p>{isAdmin ? "Gerencie contas de administrador do painel." : "Acesse o painel de suporte remoto"}</p>
           </div>
-        </div>
+        </header>
 
         <form className="login-form" onSubmit={handleSubmit}>
-          <label className="field">
+          <label className={`field${animState === "error" ? " field--error" : ""}`}>
             <span>Usuário</span>
             <input
               type="text"
               value={loginInput}
-              onChange={(e) => setLoginInput(e.target.value)}
+              onChange={(e) => {
+                setLoginInput(e.target.value);
+                if (animState === "error") setAnimState("idle");
+              }}
               placeholder="ex.: admin"
               autoComplete="username"
               required
             />
           </label>
-          <label className="field">
+          <label className={`field${animState === "error" ? " field--error" : ""}`}>
             <span>Senha</span>
             <input
               type="password"
               value={senhaInput}
-              onChange={(e) => setSenhaInput(e.target.value)}
+              onChange={(e) => {
+                setSenhaInput(e.target.value);
+                if (animState === "error") setAnimState("idle");
+              }}
               placeholder="••••••••"
               autoComplete="current-password"
               required
             />
           </label>
 
-          {error && <p className="inline-error" role="alert">{error}</p>}
+          {error && (
+            <p className={`inline-error${animState === "error" ? " inline-error--show" : ""}`} role="alert">
+              {error}
+            </p>
+          )}
 
           <button className="button button--primary" type="submit" disabled={loading}>
             {loading ? "Autenticando..." : isAdmin ? "Acessar administração" : "Entrar"}
