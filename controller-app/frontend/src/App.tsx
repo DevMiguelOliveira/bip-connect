@@ -35,6 +35,7 @@ export default function App() {
   const revokeDialogRef = useRef<HTMLDialogElement | null>(null);
   const refreshInFlightRef = useRef(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+const [usuarioLogado, setUsuarioLogado] = useState<{ nome: string; role: string; login: string; permissoes: string[] } | null>(null);
 
   const handleOpenSession = (host: HostInfo) => {
     setOpenSessions((prev) =>
@@ -220,8 +221,9 @@ export default function App() {
       <div className="admin-app">
         <Login
           mode="login"
-          onAuthenticated={() => {
+          onAuthenticated={(nome, role, login, permissoes) => {
             localStorage.setItem("bip-auth-token", "logado");
+            setUsuarioLogado({ nome, role, login, permissoes });
             setIsAuthenticated(true);
           }}
         />
@@ -677,6 +679,7 @@ export default function App() {
               hostname={session.hostname}
               isActive={isActive}
               onClose={() => handleCloseSession(session.id)}
+              permissoes={usuarioLogado?.permissoes ?? []}
             />
           </div>
         );

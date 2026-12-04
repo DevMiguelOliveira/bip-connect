@@ -7,7 +7,7 @@ export default function Login({
   onAuthenticated,
   mode = "login",
 }: {
-  onAuthenticated: (nome: string, role: string, login: string) => void;
+  onAuthenticated: (nome: string, role: string, login: string, permissoes: string[]) => void;
   mode?: LoginMode;
 }) {
   const [loginInput, setLoginInput] = useState("");
@@ -28,7 +28,7 @@ export default function Login({
       try {
         const result = await authService.Login(loginInput.trim(), senhaInput);
         if (result.token) {
-          onAuthenticated(result.nome, result.role, result.login);
+          onAuthenticated(result.nome, result.role, result.login, result.permissoes ?? []);
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : "Falha ao autenticar";

@@ -47,6 +47,7 @@ describe("Login", () => {
       nome: "Admin",
       role: "admin",
       login: "admin",
+      permissoes: ["visual", "controle", "arquivos"],
     });
 
     render(<Login mode="login" onAuthenticated={onAuthenticated} />);
@@ -60,7 +61,11 @@ describe("Login", () => {
     fireEvent.submit(screen.getByRole("button", { name: /entrar/i }));
 
     await vi.waitFor(() => {
-      expect(onAuthenticated).toHaveBeenCalledWith("Admin", "admin", "admin");
+      expect(onAuthenticated).toHaveBeenCalledWith("Admin", "admin", "admin", [
+        "visual",
+        "controle",
+        "arquivos",
+      ]);
     });
   });
 

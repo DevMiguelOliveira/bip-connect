@@ -12,10 +12,11 @@ import (
 
 // AuthResult é o retorno da operação de autenticação.
 type AuthResult struct {
-	Token string `json:"token"`
-	Nome  string `json:"nome"`
-	Role  string `json:"role"`
-	Login string `json:"login"`
+	Token      string   `json:"token"`
+	Nome       string   `json:"nome"`
+	Role       string   `json:"role"`
+	Login      string   `json:"login"`
+	Permissoes []string `json:"permissoes"` // ex: ["visual", "controle", "arquivos"]
 }
 
 // UsuarioDTO representa um usuário para exposição ao frontend (sem senha).
@@ -70,10 +71,11 @@ func (s *AuthService) Login(login, senha string) (AuthResult, error) {
 	s.mu.Unlock()
 
 	return AuthResult{
-		Token: token,
-		Nome:  u.Nome,
-		Role:  u.Role,
-		Login: u.Login,
+		Token:      token,
+		Nome:       u.Nome,
+		Role:       u.Role,
+		Login:      u.Login,
+		Permissoes: u.Permissoes,
 	}, nil
 }
 
