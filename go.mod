@@ -3,6 +3,7 @@ module github.com/DevMiguelOliveira/bip-connect
 go 1.27.4
 
 require (
+	github.com/DevMiguelOliveira/bip-connect/pkg/update v0.0.0
 	github.com/gen2brain/shm v0.1.0 // indirect
 	github.com/godbus/dbus/v5 v5.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -32,3 +33,5 @@ require (
 	golang.org/x/sys v0.41.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 )
+
+replace github.com/DevMiguelOliveira/bip-connect/pkg/update => ./pkg/update

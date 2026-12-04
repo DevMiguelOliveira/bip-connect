@@ -14,7 +14,7 @@ const adminService = vi.hoisted(() => ({
   SetAuthToken: vi.fn(),
 }));
 
-vi.mock("../bindings/changeme", () => ({ AdminService: adminService }));
+vi.mock("../bindings/github.com/DevMiguelOliveira/bip-connect/controller-app", () => ({ AdminService: adminService }));
 
 afterEach(cleanup);
 
@@ -27,6 +27,7 @@ function getMetricValue(label: string): string | null {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.setItem("bip-auth-token", "logado");
   adminService.GetConfig.mockResolvedValue({ hasToken: true });
   adminService.ListAuditLogs.mockResolvedValue([]);
   adminService.ListHosts.mockResolvedValue([]);
@@ -35,10 +36,9 @@ beforeEach(() => {
 
 describe("admin dashboard", () => {
   it("does not show zero counts while the initial data load is pending", async () => {
-    let resolveConfig: (config: { hasToken: boolean }) => void = () => undefined;
-    adminService.GetConfig.mockImplementation(
-      () => new Promise((resolve) => { resolveConfig = resolve; })
-    );
+    adminService.ListHosts.mockResolvedValue([]);
+    adminService.ListAuditLogs.mockResolvedValue([]);
+    adminService.ListManagedHosts.mockResolvedValue([]);
 
     render(<App />);
 
@@ -48,8 +48,6 @@ describe("admin dashboard", () => {
     expect(getMetricValue("Hosts online")).toBe("—");
     expect(getMetricValue("Hosts cadastrados")).toBe("—");
     expect(getMetricValue("Sessões registradas")).toBe("—");
-
-    resolveConfig({ hasToken: true });
 
     await waitFor(() => {
       expect(getMetricValue("Hosts online")).toBe("0");

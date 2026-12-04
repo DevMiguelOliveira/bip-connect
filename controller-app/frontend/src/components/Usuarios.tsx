@@ -3,7 +3,7 @@ import { authService } from "../../bindings/authservice";
 import type { NovoUsuarioDTO, UsuarioDTO } from "../../bindings/authservice";
 
 export default function Usuarios() {
-  const auth = authService();
+  const auth = authService;
 
   const [usuarios, setUsuarios] = useState<UsuarioDTO[]>([]);
   const [loading, setLoading] = useState(true);
@@ -17,15 +17,13 @@ export default function Usuarios() {
   const [permissoesControle, setPermissoesControle] = useState(true);
   const [permissoesArquivos, setPermissoesArquivos] = useState(false);
   const [confirmRemover, setConfirmRemover] = useState<string | null>(null);
-  const [redefinindoSenha, setRedefinindoSenha] = useState<string | null>(null);
-  const [novaSenhaRedefinicao, setNovaSenhaRedefinicao] = useState("");
 
   const carregarUsuarios = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const lista = await auth.ListarUsuarios();
-      setUsuarios(lista);
+      setUsuarios(lista ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao carregar usuários");
     } finally {
@@ -84,16 +82,6 @@ export default function Usuarios() {
     }
   };
 
-  const handleAtualizarRole = async (login: string, role: string) => {
-    setError(null);
-    try {
-      await auth.AtualizarRoleUsuario(login, role);
-      await carregarUsuarios();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao atualizar papel do usuário");
-    }
-  };
-
   const handleAtivarDesativar = async (login: string, ativo: boolean) => {
     setError(null);
     try {
@@ -101,21 +89,6 @@ export default function Usuarios() {
       await carregarUsuarios();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao alterar status do usuário");
-    }
-  };
-
-  const handleRedefinirSenha = async (login: string) => {
-    if (!novaSenhaRedefinicao.trim()) {
-      setError("Informe a nova senha.");
-      return;
-    }
-    setError(null);
-    try {
-      await auth.AtualizarPermissoesUsuario(login, []); // placeholder: não há método de redefinir senha no binding
-      setRedefinindoSenha(null);
-      setNovaSenhaRedefinicao("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao redefinir senha");
     }
   };
 
@@ -206,7 +179,7 @@ export default function Usuarios() {
                     </td>
                     <td>
                       <span className="table-mono">
-                        {u.permissoes.length > 0 ? u.permissoes.join(", ") : "—"}
+                        {((u.permissoes ?? []).length > 0 ? (u.permissoes ?? []).join(", ") : "—")}
                       </span>
                     </td>
                     <td>
@@ -220,9 +193,9 @@ export default function Usuarios() {
                           className="button button--secondary button--compact"
                           onClick={() => {
                             setEditingLogin(u.login);
-                            setPermissoesVisuais(u.permissoes.includes("visual"));
-                            setPermissoesControle(u.permissoes.includes("controle"));
-                            setPermissoesArquivos(u.permissoes.includes("arquivos"));
+                            setPermissoesVisuais((u.permissoes ?? []).includes("visual"));
+                            setPermissoesControle((u.permissoes ?? []).includes("controle"));
+                            setPermissoesArquivos((u.permissoes ?? []).includes("arquivos"));
                           }}
                           disabled={!podeRemover(u.login)}
                         >

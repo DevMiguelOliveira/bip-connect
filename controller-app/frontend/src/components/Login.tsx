@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { AuthService } from "../../bindings/changeme";
+import { authService } from "../../bindings/authservice";
 
 export type LoginMode = "login" | "admin";
 
@@ -21,7 +21,7 @@ export default function Login({
       setError("");
       setLoading(true);
       try {
-        const result = await AuthService.Login(loginInput.trim(), senhaInput);
+        const result = await authService.Login(loginInput.trim(), senhaInput);
         if (result.token) {
           onAuthenticated(result.nome, result.role, result.login);
         }

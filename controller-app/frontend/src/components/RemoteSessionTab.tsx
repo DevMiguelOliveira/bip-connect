@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AdminService } from "../../bindings/changeme";
+import { AdminService } from "../../bindings/github.com/DevMiguelOliveira/bip-connect/controller-app";
 
 interface RemoteSessionTabProps {
   hostId: string;
@@ -44,18 +44,17 @@ export default function RemoteSessionTab({
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcInputRef = useRef<RTCDataChannel | null>(null);
   const dcChatRef = useRef<RTCDataChannel | null>(null);
+  const dcArquivosRef = useRef<RTCDataChannel | null>(null);
   const relayActiveRef = useRef(false);
   const lastObjectUrlRef = useRef<string | null>(null);
   const lastMouseSentRef = useRef<number>(0);
   const pressedKeysRef = useRef(new Map<string, PressedKey>());
   const pressedButtonsRef = useRef(new Map<number, PressedPointerButton>());
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gravacaoCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const gravacaoCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const gravacaoDesenhandoRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const gravacaoTimerRef = useRef<number | null>(null);
   const gravacaoIntervalRef = useRef<number | null>(null);
   const gravacaoInicioRef = useRef<number>(0);
 
@@ -290,7 +289,6 @@ export default function RemoteSessionTab({
 
           // Canal dedicado de chat de texto.
           dcChatRef.current = pc.createDataChannel("chat");
-          dcChatRef.current.binaryType = "text";
           dcChatRef.current.onopen = () => {
             setStatusText((prev) => prev + " | Canal de chat pronto");
           };
@@ -1012,7 +1010,7 @@ export default function RemoteSessionTab({
               <button className={`arquivos-tab${arquivoSelecionado === "host" ? " arquivos-tab--active" : ""}`} onClick={() => { setArquivoSelecionado("host"); solicitarListaArquivos(); }}>
                 Do Host (download)
               </button>
-              <button className={`arquivos-tab${arquivoSelecionado === "upload" ? " arquivos-tab--active" : ""}`} onClick={() => setArquivoSelecionado("upload") }}>
+              <button className={`arquivos-tab${arquivoSelecionado === "upload" ? " arquivos-tab--active" : ""}`} onClick={() => setArquivoSelecionado("upload")}>
                 Para o Host (upload)
               </button>
             </div>
@@ -1049,7 +1047,7 @@ export default function RemoteSessionTab({
                 <h4>Enviar arquivo para o host</h4>
                 <label className="arquivos-upload-label">
                   <input type="file" onChange={handleArquivoSelecionadoParaUpload} />
-                  {arquivoParaUpload ? `Selecionado: ${arquivoParaUpload.name} ({formatarTamanho(arquivoParaUpload.size)})` : "Escolher arquivo..."}
+                  {arquivoParaUpload ? `Selecionado: ${arquivoParaUpload.name} (${formatarTamanho(arquivoParaUpload.size)})` : "Escolher arquivo..."}
                 </label>
               </section>
             )}

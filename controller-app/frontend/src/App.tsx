@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AdminService, AuthService } from "../bindings/changeme";
-import { authService } from "../bindings/authservice";
-import type { AuditLog, HostInfo, ManagedHost, UsuarioDTO } from "../bindings/changeme/models";
+import { AdminService } from "../bindings/github.com/DevMiguelOliveira/bip-connect/controller-app";
+import type { AuditLog, HostInfo, ManagedHost } from "../bindings/github.com/DevMiguelOliveira/bip-connect/controller-app/models";
 import Login from "./components/Login";
 import RemoteSessionTab from "./components/RemoteSessionTab";
 import Usuarios from "./components/Usuarios";
@@ -22,7 +21,6 @@ export default function App() {
   const [hasToken, setHasToken] = useState(true);
   const [tokenInput, setTokenInput] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("dark");
-  const [authToken, setAuthToken] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [showEnrollment, setShowEnrollment] = useState(false);
   const [enrollmentHostId, setEnrollmentHostId] = useState("");
@@ -37,8 +35,6 @@ export default function App() {
   const revokeDialogRef = useRef<HTMLDialogElement | null>(null);
   const refreshInFlightRef = useRef(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [usuarioLogado, setUsuarioLogado] = useState<{ nome: string; role: string; login: string } | null>(null);
-  const [usuarios, setUsuarios] = useState<UsuarioDTO[]>([]);
 
   const handleOpenSession = (host: HostInfo) => {
     setOpenSessions((prev) =>
@@ -81,16 +77,6 @@ export default function App() {
       setManagedHosts(managedHostList ?? []);
       setLastUpdated(new Date().toLocaleTimeString("pt-BR"));
       setError(null);
-
-      // Carrega usuários apenas se o AuthService estiver disponível (painel autenticado)
-      if (hasToken) {
-        try {
-          const listaUsuarios = await authService().ListarUsuarios();
-          setUsuarios(listaUsuarios ?? []);
-        } catch {
-          // Falha silenciosa: usuários podem não estar disponíveis neste contexto
-        }
-      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
@@ -126,7 +112,6 @@ export default function App() {
   useEffect(() => {
     const token = localStorage.getItem("bip-auth-token");
     if (token) {
-      setAuthToken(token);
       setIsAuthenticated(true);
     }
   }, []);
@@ -235,11 +220,9 @@ export default function App() {
       <div className="admin-app">
         <Login
           mode="login"
-          onAuthenticated={(nome, role, login) => {
+          onAuthenticated={() => {
             localStorage.setItem("bip-auth-token", "logado");
-            setAuthToken("logado");
             setIsAuthenticated(true);
-            setUsuarioLogado({ nome, role, login });
           }}
         />
       </div>
