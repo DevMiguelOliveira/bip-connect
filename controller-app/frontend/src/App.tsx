@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AdminService } from "../bindings/changeme";
-import type { AuditLog, HostInfo, ManagedHost } from "../bindings/changeme/models";
+import { AdminService, AuthService } from "../bindings/changeme";
+import { authService } from "../bindings/authservice";
+import type { AuditLog, HostInfo, ManagedHost, UsuarioDTO } from "../bindings/changeme/models";
+import Login from "./components/Login";
 import RemoteSessionTab from "./components/RemoteSessionTab";
+import Usuarios from "./components/Usuarios";
 
-type ActiveTab = "hosts" | "audit" | `session:${string}`;
+type ActiveTab = "hosts" | "audit" | "usuarios" | `session:${string}`;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("hosts");
@@ -18,6 +21,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [hasToken, setHasToken] = useState(true);
   const [tokenInput, setTokenInput] = useState("");
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [showEnrollment, setShowEnrollment] = useState(false);
   const [enrollmentHostId, setEnrollmentHostId] = useState("");
@@ -31,6 +36,9 @@ export default function App() {
   const [revokingHostId, setRevokingHostId] = useState<string | null>(null);
   const revokeDialogRef = useRef<HTMLDialogElement | null>(null);
   const refreshInFlightRef = useRef(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [usuarioLogado, setUsuarioLogado] = useState<{ nome: string; role: string; login: string } | null>(null);
+  const [usuarios, setUsuarios] = useState<UsuarioDTO[]>([]);
 
   const handleOpenSession = (host: HostInfo) => {
     setOpenSessions((prev) =>
@@ -73,6 +81,16 @@ export default function App() {
       setManagedHosts(managedHostList ?? []);
       setLastUpdated(new Date().toLocaleTimeString("pt-BR"));
       setError(null);
+
+      // Carrega usuários apenas se o AuthService estiver disponível (painel autenticado)
+      if (hasToken) {
+        try {
+          const listaUsuarios = await authService().ListarUsuarios();
+          setUsuarios(listaUsuarios ?? []);
+        } catch {
+          // Falha silenciosa: usuários podem não estar disponíveis neste contexto
+        }
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
@@ -92,6 +110,26 @@ export default function App() {
     const timer = setInterval(() => refreshData(true), 10000);
     return () => clearInterval(timer);
   }, [refreshData]);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("bip-theme") as "light" | "dark" | null;
+    if (saved) {
+      setTheme(saved);
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("bip-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const token = localStorage.getItem("bip-auth-token");
+    if (token) {
+      setAuthToken(token);
+      setIsAuthenticated(true);
+    }
+  }, []);
 
   useEffect(() => {
     const dialog = revokeDialogRef.current;
@@ -192,6 +230,22 @@ export default function App() {
           : "Autenticação pendente";
   const visibleCount = (count: number) => hasLoaded && hasToken && !error ? count : "—";
 
+  if (!isAuthenticated) {
+    return (
+      <div className="admin-app">
+        <Login
+          mode="login"
+          onAuthenticated={(nome, role, login) => {
+            localStorage.setItem("bip-auth-token", "logado");
+            setAuthToken("logado");
+            setIsAuthenticated(true);
+            setUsuarioLogado({ nome, role, login });
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="admin-app">
       <header className="topbar">
@@ -221,6 +275,14 @@ export default function App() {
               <span className="nav-item__icon" aria-hidden="true">≡</span>
               Auditoria
             </button>
+            <button
+              className={`nav-item${activeTab === "usuarios" ? " nav-item--active" : ""}`}
+              onClick={() => setActiveTab("usuarios")}
+              aria-current={activeTab === "usuarios" ? "page" : undefined}
+            >
+              <span className="nav-item__icon" aria-hidden="true">👤</span>
+              Usuários
+            </button>
             {openSessions.map((session) => {
               const tabKey: ActiveTab = `session:${session.id}`;
               return (
@@ -246,6 +308,14 @@ export default function App() {
             <button className="button button--secondary button--compact" onClick={() => refreshData()} disabled={refreshing}>
               <span aria-hidden="true">↻</span>
               Atualizar
+            </button>
+            <button
+              className="button button--secondary button--compact theme-toggle"
+              onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+              title={theme === "dark" ? "Alternar para tema claro" : "Alternar para tema escuro"}
+              aria-label={theme === "dark" ? "Alternar para tema claro" : "Alternar para tema escuro"}
+            >
+              {theme === "dark" ? "☀️" : "☾"}
             </button>
           </div>
         </div>
@@ -282,7 +352,9 @@ export default function App() {
 
         {error && <div className="notice notice--error" role="alert">{error}</div>}
 
-        {activeTab === "hosts" ? (
+        {activeTab === "usuarios" ? (
+          <Usuarios />
+        ) : activeTab === "hosts" ? (
           <section className="content-section">
             <div className="page-heading">
               <div>

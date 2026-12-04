@@ -1,8 +1,11 @@
-module changeme
+module github.com/DevMiguelOliveira/bip-connect/controller-app
 
 go 1.26.0
 
-require github.com/wailsapp/wails/v3 v3.0.0
+require (
+	github.com/wailsapp/wails/v3 v3.0.0
+	golang.org/x/crypto v0.57.0
+)
 
 require (
 	github.com/adrg/xdg v0.5.3 // indirect

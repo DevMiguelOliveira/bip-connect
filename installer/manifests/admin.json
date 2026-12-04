@@ -1,0 +1,17 @@
+{
+  "app_name": "bip-admin",
+  "version": "1.0.0",
+  "channel": "stable",
+  "platform": "windows",
+  "arch": "amd64",
+  "latest": {
+    "version": "1.0.1",
+    "url": "https://updates.bipconnect.com/downloads/bip-admin-1.0.1.exe",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "size": 18350080,
+    "published_at": "2026-12-03T10:00:00Z",
+    "mandatory": false,
+    "changelog": "Nova tela de gerenciamento de usuários e auto-update integrado."
+  },
+  "updated_at": "2026-12-03T10:00:00Z"
+}

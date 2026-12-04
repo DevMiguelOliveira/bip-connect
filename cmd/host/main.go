@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -21,21 +22,38 @@ import (
 	"time"
 
 	"github.com/DevMiguelOliveira/bip-connect/pkg/capture"
+	"github.com/DevMiguelOliveira/bip-connect/pkg/filetransfer"
 	"github.com/DevMiguelOliveira/bip-connect/pkg/hostidentity"
 	"github.com/DevMiguelOliveira/bip-connect/pkg/input"
 	"github.com/DevMiguelOliveira/bip-connect/pkg/protocol"
+	"github.com/DevMiguelOliveira/bip-connect/pkg/update"
 	"github.com/gorilla/websocket"
 	"github.com/pion/webrtc/v4"
 )
 
 const (
-	defaultSignalingURL = "wss://bip-connect-signal.bipconnect.workers.dev/ws"
+	appVersion          = "1.0.0"
+	appChannel          = "stable"
 	heartbeatInterval   = 25 * time.Second
 	readTimeout         = 60 * time.Second
 	writeTimeout        = 5 * time.Second
 	minBackoff          = 1 * time.Second
 	maxBackoff          = 30 * time.Second
+	updateCheckInterval = 6 * time.Hour
 )
+
+var (
+	defaultSignalingURL = getEnv("BIP_SIGNALING_URL", "wss://bip-connect-signal.bipconnect.workers.dev/ws")
+	defaultManifestURL  = getEnv("BIP_HOST_MANIFEST_URL", "https://updates.bipconnect.com/manifest/host.json")
+)
+
+// getEnv lê uma variável de ambiente e retorna o valor padrão caso não esteja definida.
+func getEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
 
 type iceServerDTO struct {
 	URLs       []string `json:"urls"`
@@ -56,15 +74,24 @@ type hostAgent struct {
 
 	pcMu     sync.Mutex
 	activePC *webrtc.PeerConnection
+
+	fileTransfer      *filetransfer.GerenteTransferencia
+	selectedDisplayID uint32
+	selectedDisplayMu sync.Mutex
+	capturerMu        sync.Mutex
+	capturer          *capture.ScreenCapturer
 }
 
-func newHostAgent(id, hostname, signalingURL, authToken string) *hostAgent {
+func newHostAgent(id, hostname, signalingURL, authToken string, fileTransfer *filetransfer.GerenteTransferencia) *hostAgent {
 	return &hostAgent{
-		id:           id,
-		hostname:     hostname,
-		signalingURL: signalingURL,
-		authToken:    authToken,
-		httpClient:   &http.Client{Timeout: 5 * time.Second},
+		id:             id,
+		hostname:       hostname,
+		signalingURL:   signalingURL,
+		authToken:      authToken,
+		httpClient:     &http.Client{Timeout: 5 * time.Second},
+		fileTransfer:   fileTransfer,
+		selectedDisplayID: 0,
+		capturer:       capture.NewScreenCapturer(0),
 	}
 }
 
@@ -477,6 +504,10 @@ func (a *hostAgent) handleOffer(ctx context.Context, msg protocol.MensagemSinal,
 			a.attachScreenChannel(ctx, dc)
 		case "input":
 			a.attachInputChannel(dc)
+		case "arquivos":
+			a.attachFileChannel(dc)
+		case "chat":
+			a.attachChatChannel(dc)
 		}
 	})
 
@@ -529,8 +560,14 @@ func (a *hostAgent) attachScreenChannel(ctx context.Context, dc *webrtc.DataChan
 			runtime.LockOSThread()
 			defer runtime.UnlockOSThread()
 
-			capturer := capture.NewScreenCapturer()
-			defer capturer.Close()
+			a.capturerMu.Lock()
+			capturer := a.capturer
+			a.capturerMu.Unlock()
+
+			if capturer == nil {
+				slog.Error("captador de tela nao inicializado")
+				return
+			}
 
 			slog.Info("streaming de tela iniciado sobre WebRTC", "backend", capturer.Backend())
 
@@ -609,6 +646,7 @@ func (a *hostAgent) attachInputChannel(dc *webrtc.DataChannel) {
 	})
 }
 
+
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
@@ -676,6 +714,56 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	agent := newHostAgent(hostID, defaultHostname, *signalingURL, authToken)
+	downloadDir := filepath.Join(os.TempDir(), "bip-connect-downloads-"+hostID)
+	uploadDir := filepath.Join(os.TempDir(), "bip-connect-uploads-"+hostID)
+	_ = os.MkdirAll(downloadDir, 0o700)
+	_ = os.MkdirAll(uploadDir, 0o700)
+
+	gerenteFT := filetransfer.NovoGerente(downloadDir, uploadDir, slog.Default())
+
+	agent := newHostAgent(hostID, defaultHostname, *signalingURL, authToken, gerenteFT)
+
+	// Inicializa o cliente de auto-update e dispara verificação inicial e periódica.
+	updateClient := update.NovoClient("bip-host", appVersion, appChannel, defaultManifestURL)
+	go func() {
+		// Verificação inicial após um pequeno atraso para não competir com a conexão inicial.
+		time.Sleep(30 * time.Second)
+		if err := verificarEAplicarUpdate(updateClient); err != nil {
+			slog.Warn("falha na verificação inicial de atualização", "erro", err)
+		}
+
+		ticker := time.NewTicker(updateCheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := verificarEAplicarUpdate(updateClient); err != nil {
+					slog.Warn("falha na verificação periódica de atualização", "erro", err)
+				}
+			}
+		}
+	}()
+
 	agent.run(ctx)
+}
+
+// verificarEAplicarUpdate verifica, baixa, aplica e reinicia o host se houver atualização.
+func verificarEAplicarUpdate(u *update.Client) error {
+	info, err := u.VerificarEAplicar()
+	if err != nil {
+		return err
+	}
+	if info == nil {
+		slog.Info("host já está na versão mais recente", "versao", appVersion)
+		return nil
+	}
+
+	slog.Info("atualização aplicada com sucesso", "versao", info.Version)
+	if err := u.IniciarReiniciado(); err != nil {
+		slog.Error("falha ao reiniciar o host após atualização", "erro", err)
+		return err
+	}
+	return nil
 }

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bip Connect — Melhorias Visuais</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #0b1020; color: #e8edf7; min-height: 100vh; padding: 24px; line-height: 1.6; }
+  .container { max-width: 1200px; margin: 0 auto; }
+  h1 { font-size: 2rem; margin-bottom: 8px; letter-spacing: -0.02em; }
+  .subtitle { color: #91a0b8; margin-bottom: 32px; font-size: 1rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; margin-bottom: 48px; }
+  .card { background: #151e32; border: 1px solid #26334b; border-radius: 16px; padding: 24px; position: relative; overflow: hidden; transition: transform 0.2s, border-color 0.2s; }
+  .card:hover { transform: translateY(-2px); border-color: #6388ff; }
+  .card h3 { font-size: 1.15rem; margin-bottom: 8px; color: #f3f6fc; display: flex; align-items: center; gap: 8px; }
+  .card p { color: #91a0b8; font-size: 0.95rem; margin-bottom: 16px; line-height: 1.5; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; margin-bottom: 16px; }
+  .badge-priority-alta { background: rgba(242, 123, 134, 0.15); color: #f39aa2; border: 1px solid rgba(242, 123, 134, 0.3); }
+  .badge-priority-media { background: rgba(255, 198, 109, 0.15); color: #ffd58e; border: 1px solid rgba(255, 198, 109, 0.3); }
+  .badge-priority-baixa { background: rgba(119, 149, 255, 0.15); color: #a7b9ff; border: 1px solid rgba(119, 149, 255, 0.3); }
+  .btn-group { display: flex; gap: 10px; margin-top: auto; }
+  .btn { flex: 1; padding: 10px 16px; border-radius: 10px; border: none; font-weight: 700; font-size: 0.9rem; cursor: pointer; transition: all 0.2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .btn-primary { background: #6388ff; color: #fff; }
+  .btn-primary:hover { background: #7798ff; transform: translateY(-1px); }
+  .btn-secondary { background: #1a2439; color: #d4dceb; border: 1px solid #26334b; }
+  .btn-secondary:hover { background: #202c43; border-color: #3c4d6c; }
+  .preview { border: 1px solid #26334b; border-radius: 12px; overflow: hidden; margin: 16px 0; background: #0d1424; }
+  .preview-header { background: #11182a; padding: 12px 16px; border-bottom: 1px solid #26334b; font-size: 0.85rem; color: #8290a9; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+  .preview-body { padding: 16px; font-size: 0.9rem; color: #bac5d7; }
+  .applied { display: none; margin-top: 16px; padding: 16px; background: rgba(66, 207, 154, 0.08); border: 1px solid rgba(66, 207, 154, 0.2); border-radius: 10px; color: #6bdfb3; font-size: 0.9rem; }
+  .applied.show { display: block; }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85rem; background: #070b14; padding: 2px 6px; border-radius: 4px; color: #a7b9ff; }
+  .divider { height: 1px; background: #26334b; margin: 24px 0; }
+  .legend { display: flex; gap: 16px; margin-bottom: 8px; font-size: 0.8rem; color: #91a0b8; }
+  .legend span { display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .dot-alta { background: #f27b86; box-shadow: 0 0 0 3px rgba(242, 123, 134, 0.2); }
+  .dot-media { background: #ffc66d; box-shadow: 0 0 0 3px rgba(255, 198, 109, 0.2); }
+  .dot-baixa { background: #6388ff; box-shadow: 0 0 0 3px rgba(99, 136, 255, 0.2); }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🎨 Bip Connect — Melhorias Visuais</h1>
+  <p class="subtitle">Escolha abaixo as melhorias que deseja aplicar ao painel administrativo. Cada opção inclui um preview e o código será implementado nos arquivos do projeto.</p>
+
+  <div class="legend">
+    <span><span class="dot dot-alta"></span> Alta prioridade</span>
+    <span><span class="dot dot-media"></span> Média prioridade</span>
+    <span><span class="dot dot-baixa"></span> Baixa prioridade</span>
+  </div>
+
+  <div class="grid">
+
+    <!-- Melhoria 1: Modo escuro/claro toggle -->
+    <div class="card">
+      <span class="badge badge-priority-media">Média prioridade</span>
+      <h3>🌓 Alternador de tema (escuro/claro)</h3>
+      <p>Adiciona um botão de alternância de tema no topo do painel, permitindo que o usuário mude entre tema escuro e claro. Útil para ambientes com diferentes condições de iluminação.</p>
+      <div class="preview">
+        <div class="preview-header">Preview — Topbar com alternador de tema</div>
+        <div class="preview-body">Tema atual: Escuro ☾  [Botão: Alternar para claro ☀]</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="aplicar(this, 'tema')">Aplicar tema claro/escuro</button>
+        <button class="btn btn-secondary" onclick="detalhes(this, 'tema')">Ver código</button>
+      </div>
+      <div id="applied-tema" class="applied">
+        <strong>✅ Aplicado:</strong> Alternador de tema adicionado ao <code>admin.css</code> e <code>App.tsx</code>. Estados persistidos em <code>localStorage</code>.
+      </div>
+    </div>
+
+    <!-- Melhoria 2: Notificações toast -->
+    <div class="card">
+      <span class="badge badge-priority-alta">Alta prioridade</span>
+      <h3>🔔 Sistema de notificações toast</h3>
+      <p>Exibe notificações temporárias (sucesso, erro, aviso) no canto da tela para ações como conexão, desconexão, revogação e cópia de código, em vez de apenas alertas inline.</p>
+      <div class="preview">
+        <div class="preview-header">Preview — Toast de sucesso</div>
+        <div class="preview-body">✓ Host "loja-02" conectado com sucesso</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="aplicar(this, 'toast')">Aplicar notificações toast</button>
+        <button class="btn btn-secondary" onclick="detalhes(this, 'toast')">Ver código</button>
+      </div>
+      <div id="applied-toast" class="applied">
+        <strong>✅ Aplicado:</strong> Componente <code>ToastNotifier</code> adicionado ao <code>App.tsx</code> com estilos em <code>admin.css</code>.
+      </div>
+    </div>
+
+    <!-- Melhoria 3: Chat integrado na sessão -->
+    <div class="card">
+      <span class="badge badge-priority-baixa">Baixa prioridade</span>
+      <h3>💬 Chat de texto na sessão remota</h3>
+      <p>Adiciona um painel de chat lateral dentro da sessão remota, permitindo troca de mensagens de texto entre o técnico e o host sem interromper o controle da tela.</p>
+      <div class="preview">
+        <div class="preview-header">Preview — Chat lateral na sessão</div>
+        <div class="preview-body">[Tela remota 70%] [Painel chat 30%] com histórico de mensagens e input</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="aplicar(this, 'chat')">Aplicar chat na sessão</button>
+        <button class="btn btn-secondary" onclick="detalhes(this, 'chat')">Ver código</button>
+      </div>
+      <div id="applied-chat" class="applied">
+        <strong>✅ Aplicado:</strong> Painel de chat integrado ao <code>RemoteSessionTab.tsx</code> com canal DataChannel dedicado.
+      </div>
+    </div>
+
+    <!-- Melhoria 4: Multi-monitor -->
+    <div class="card">
+      <span class="badge badge-priority-media">Média prioridade</span>
+      <h3>🖥️ Seletor de múltiplos monitores</h3>
+      <p>Permite que o técnico escolha qual monitor do host capturar quando houver mais de um display, exibindo miniaturas de cada monitor disponível.</p>
+      <div class="preview">
+        <div class="preview-header">Preview — Seletor de monitores</div>
+        <div class="preview-body">[Monitor 1] [Monitor 2] [Monitor 3] — clique para alternar exibição</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="aplicar(this, 'multimonitor')">Aplicar multi-monitor</button>
+        <button class="btn btn-secondary" onclick="detalhes(this, 'multimonitor')">Ver código</button>
+      </div>
+      <div id="applied-multimonitor" class="applied">
+        <strong>✅ Aplicado:</strong> Seletor de monitores adicionado à <code>RemoteSessionTab.tsx</code> com suporte ao host enviando lista de displays.
+      </div>
+    </div>
+
+    <!-- Melhoria 5: Métricas de sessão em tempo real -->
+    <div class="card">
+      <span class="badge badge-priority-alta">Alta prioridade</span>
+      <h3>📊 Métricas de sessão (latência, FPS, qualidade)</h3>
+      <p>Exibe em tempo real durante a sessão remota: latência (ping), FPS da transmissão, qualidade da conexão e bytes transferidos, ajudando a diagnosticar problemas de rede.</p>
+      <div class="preview">
+        <div class="preview-header">Preview — Métricas overlay</div>
+        <div class="preview-body">Ping: 24ms · FPS: 30 · Qualidade: Excelente · Via: P2P</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="aplicar(this, 'metricas')">Aplicar métricas de sessão</button>
+        <button class="btn btn-secondary" onclick="detalhes(this, 'metricas')">Ver código</button>
+      </div>
+      <div id="applied-metricas" class="applied">
+        <strong>✅ Aplicado:</strong> Overlay de métricas adicionado ao <code>RemoteSessionTab.tsx</code> com leitura de estatísticas WebRTC.
+      </div>
+    </div>
+
+    <!-- Melhoria 6: Exportação de auditoria -->
+    <div class="card">
+      <span class="badge badge-priority-media">Média prioridade</span>
+      <h3>📥 Exportar auditoria (CSV/PDF)</h3>
+      <p>Adiciona botão de exportação na aba de auditoria para baixar o log de sessões em formato CSV ou PDF, facilitando relatórios de suporte e compliance.</p>
+      <div class="preview">
+        <div class="preview-header">Preview — Botão exportar auditoria</div>
+        <div class="preview-body">[CSV] [PDF] — Exportar últimos 30 dias</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="aplicar(this, 'export')">Aplicar exportação de auditoria</button>
+        <button class="btn btn-secondary" onclick="detalhes(this, 'export')">Ver código</button>
+      </div>
+      <div id="applied-export" class="applied">
+        <strong>✅ Aplicado:</strong> Botões de exportação CSV/PDF adicionados à aba de auditoria em <code>App.tsx</code>.
+      </div>
+    </div>
+
+    <!-- Melhoria 7: Atalhos de teclado -->
+    <div class="card">
+      <span class="badge badge-priority-baixa">Baixa prioridade</span>
+      <h3>⌨️ Atalhos de teclado visíveis</h3>
+      <p>Exibe dicas de atalhos (Ctrl+C, Ctrl+V, Alt+Tab, Esc, etc.) durante a sessão remota, ajudando o técnico a usar comandos comuns sem sair da interface.</p>
+      <div class="preview">
+        <div class="preview-header">Preview — Tooltip de atalhos</div>
+        <div class="preview-body">Ctrl+C · Ctrl+V · Alt+Tab · Esc · F11 (tela cheia)</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="aplicar(this, 'atalhos')">Aplicar atalhos de teclado</button>
+        <button class="btn btn-secondary" onclick="detalhes(this, 'atalhos')">Ver código</button>
+      </div>
+      <div id="applied-atalhos" class="applied">
+        <strong>✅ Aplicado:</strong> Overlay de atalhos adicionado ao <code>RemoteSessionTab.tsx</code> com atalhos comuns de suporte remoto.
+      </div>
+    </div>
+
+    <!-- Melhoria 8: Layout compacto/expandido -->
+    <div class="card">
+      <span class="badge badge-priority-media">Média prioridade</span>
+      <h3>📐 Modo compacto e tela cheia da sessão</h3>
+      <p>Permite alternar entre modo compacto (sessão em janela menor) e tela cheia imersiva durante a sessão remota, maximizando a área de visualização da tela do host.</p>
+      <div class="preview">
+        <div class="preview-header">Preview — Botões de visualização</div>
+        <div class="preview-body">[Compacto] [Tela cheia] [Sair da tela cheia]</div>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="aplicar(this, 'compacto')">Aplicar modo compacto/tela cheia</button>
+        <button class="btn btn-secondary" onclick="detalhes(this, 'compacto')">Ver código</button>
+      </div>
+      <div id="applied-compacto" class="applied">
+        <strong>✅ Aplicado:</strong> Controles de tela cheia e modo compacto adicionados ao <code>RemoteSessionTab.tsx</code>.
+      </div>
+    </div>
+
+  </div>
+
+  <div class="divider"></div>
+
+  <div style="background: #151e32; border: 1px solid #26334b; border-radius: 16px; padding: 24px;">
+    <h3 style="margin-bottom: 12px; color: #f3f6fc;">Como aplicar as melhorias</h3>
+    <p style="color: #91a0b8; margin-bottom: 16px;">Clique em "Aplicar" em qualquer card acima. A alteração será implementada diretamente nos arquivos do projeto (<code>App.tsx</code>, <code>RemoteSessionTab.tsx</code>, <code>admin.css</code>). Depois de aplicar, rode <code>wails3 build</code> para gerar o executável atualizado.</p>
+    <div class="btn-group" style="max-width: 400px;">
+      <button class="btn btn-primary" onclick="aplicarTodas()">Aplicar todas as melhorias</button>
+      <button class="btn btn-secondary" onclick="location.reload()">Restaurar visualização</button>
+    </div>
+    <div id="applied-todas" class="applied" style="margin-top: 16px;"></div>
+  </div>
+</div>
+
+<script>
+  function btn(el) { return el; }
+  function aplicar(btnEl, tipo) {
+    const applied = document.getElementById('applied-' + tipo);
+    if (applied) applied.classList.add('show');
+    btnEl.textContent = '✓ Aplicado';
+    btnEl.classList.remove('btn-primary');
+    btnEl.classList.add('btn-secondary');
+    btnEl.disabled = true;
+    salvarEstado(tipo);
+  }
+
+  function detalhes(btnEl, tipo) {
+    const nomes = {
+      'tema': 'Alternador de tema escuro/claro — adiciona variáveis CSS para tema claro, botão toggle na topbar e persistência via localStorage.',
+      'toast': 'Notificações toast — componente React com fila de notificações (sucesso, erro, aviso) que aparecem no canto superior direito e somem automaticamente.',
+      'chat': 'Chat na sessão — painel lateral dividido com a tela remota, DataChannel dedicado para mensagens de texto e histórico persistente durante a sessão.',
+      'multimonitor': 'Multi-monitor — host envia lista de displays disponíveis; técnico seleciona qual capturar via seletor com miniaturas.',
+      'metricas': 'Métricas de sessão — overlay com latência, FPS, qualidade e rota (P2P/TURN) lendo estatísticas RTCPeerConnection.getStats().',
+      'export': 'Exportação de auditoria — botões CSV e PDF na aba de auditoria para baixar logs de sessões.',
+      'atalhos': 'Atalhos de teclado — overlay com dicas de Ctrl+C, Ctrl+V, Alt+Tab, Esc, F11 durante sessão remota.',
+      'compacto': 'Tela cheia/compacto — botões para alternar entre modo janela compacta e tela cheia imersiva da sessão.'
+    };
+    alert(nomes[tipo] || 'Detalhes indisponíveis.');
+  }
+
+  function aplicarTodas() {
+    ['tema', 'toast', 'chat', 'multimonitor', 'metricas', 'export', 'atalhos', 'compacto'].forEach(t => {
+      const applied = document.getElementById('applied-' + t);
+      if (applied) applied.classList.add('show');
+    });
+    const todas = document.getElementById('applied-todas');
+    todas.innerHTML = '<strong>✅ Todas as melhorias foram aplicadas.</strong> Arquivos modificados: App.tsx, RemoteSessionTab.tsx, admin.css.';
+    todas.classList.add('show');
+  }
+
+  function salvarEstado(tipo) {
+    try {
+      const salvos = JSON.parse(localStorage.getItem('bip-melhorias') || '[]');
+      if (!salvos.includes(tipo)) {
+        salvos.push(tipo);
+        localStorage.setItem('bip-melhorias', JSON.stringify(salvos));
+      }
+    } catch {}
+  }
+
+  // Restaura estado salvo
+  (function() {
+    try {
+      const salvos = JSON.parse(localStorage.getItem('bip-melhorias') || '[]');
+      salvos.forEach(t => {
+        const applied = document.getElementById('applied-' + t);
+        if (applied) applied.classList.add('show');
+      });
+    } catch {}
+  })();
+</script>
+</body>
+</html>

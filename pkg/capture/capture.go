@@ -3,6 +3,7 @@ package capture
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"log/slog"
@@ -18,8 +19,18 @@ const (
 	gdiFallbackInterval = 125 * time.Millisecond
 )
 
+// DisplayInfo descreve um display/monitor disponível no sistema.
+type DisplayInfo struct {
+	ID      int    `json:"id"`
+	Name    string `json:"name"`
+	Ativo   bool   `json:"ativo"`
+	Largura int    `json:"largura"`
+	Altura  int    `json:"altura"`
+}
+
 // ScreenCapturer gerencia a captura de tela priorizando DXGI Desktop Duplication
 // com recuperacao automatica de ACCESS_LOST e fallback transparente para GDI.
+// Suporta captura de monitors especificos via outputIndex.
 type ScreenCapturer struct {
 	dxgi               *dxgiCapturer
 	dxgiDisabled       bool
@@ -27,17 +38,19 @@ type ScreenCapturer struct {
 	sentFirstFrame     bool
 	lastGDIFrameTime   time.Time
 	jpegBuf            bytes.Buffer
+	outputIndex        uint32
 }
 
 // NewScreenCapturer inicializa o capturador tentando DXGI primeiro e recuando para GDI se necessario.
-func NewScreenCapturer() *ScreenCapturer {
-	sc := &ScreenCapturer{}
-	if dxgi, err := newDXGICapturer(0); err == nil {
+// outputIndex especifica qual monitor capturar (0 = primario).
+func NewScreenCapturer(outputIndex uint32) *ScreenCapturer {
+	sc := &ScreenCapturer{outputIndex: outputIndex}
+	if dxgi, err := newDXGICapturer(outputIndex); err == nil {
 		sc.dxgi = dxgi
-		slog.Info("captura de tela inicializada", "backend", "dxgi")
+		slog.Info("captura de tela inicializada", "backend", "dxgi", "monitor", outputIndex)
 	} else {
 		sc.lastDXGIRetry = time.Now()
-		slog.Warn("DXGI indisponivel na inicializacao; operando em fallback GDI", "erro", err)
+		slog.Warn("DXGI indisponivel na inicializacao; operando em fallback GDI", "monitor", outputIndex, "erro", err)
 	}
 	return sc
 }
@@ -50,14 +63,42 @@ func (s *ScreenCapturer) Backend() string {
 	return "gdi"
 }
 
+// OutputIndex retorna o indice do monitor atualmente capturado.
+func (s *ScreenCapturer) OutputIndex() uint32 {
+	return s.outputIndex
+}
+
+// TrocarMonitor muda o monitor de captura para o outputIndex informado.
+// Reinicia o capturador DXGI no novo monitor.
+func (s *ScreenCapturer) TrocarMonitor(outputIndex uint32) error {
+	if s.dxgi != nil {
+		s.dxgi.Close()
+		s.dxgi = nil
+	}
+	s.outputIndex = outputIndex
+	s.sentFirstFrame = false
+
+	dxgi, err := newDXGICapturer(outputIndex)
+	if err == nil {
+		s.dxgi = dxgi
+		slog.Info("monitor alterado", "monitor", outputIndex, "backend", "dxgi")
+		return nil
+	}
+
+	s.dxgiDisabled = true
+	slog.Warn("DXGI indisponivel para o monitor; usando GDI", "monitor", outputIndex, "erro", err)
+	return err
+}
+
 // CaptureJPEG captura um quadro atualizado e retorna os bytes JPEG prontos para envio no DataChannel.
 // Quando changed == false, a tela nao sofreu alteracoes visuais e nenhum frame precisa ser transmitido.
 func (s *ScreenCapturer) CaptureJPEG(quality int, timeoutMs uint32) ([]byte, bool, error) {
 	if s.dxgi == nil && !s.dxgiDisabled && time.Since(s.lastDXGIRetry) >= dxgiReinitInterval {
 		s.lastDXGIRetry = time.Now()
-		if dxgi, err := newDXGICapturer(0); err == nil {
+		if dxgi, err := newDXGICapturer(s.outputIndex); err == nil {
 			s.dxgi = dxgi
-			slog.Info("captura de tela restaurada para DXGI")
+			s.sentFirstFrame = false
+			slog.Info("captura de tela restaurada para DXGI", "monitor", s.outputIndex)
 		}
 	}
 
@@ -80,7 +121,7 @@ func (s *ScreenCapturer) CaptureJPEG(quality int, timeoutMs uint32) ([]byte, boo
 		}
 
 		if errors.Is(err, errDXGIUnsupportedFmt) {
-			slog.Warn("monitor com formato nao suportado pelo DXGI; fixando fallback GDI", "erro", err)
+			slog.Warn("monitor com formato nao suportado pelo DXGI; fixando fallback GDI", "monitor", s.outputIndex, "erro", err)
 			s.dxgi.Close()
 			s.dxgi = nil
 			s.dxgiDisabled = true
@@ -88,9 +129,9 @@ func (s *ScreenCapturer) CaptureJPEG(quality int, timeoutMs uint32) ([]byte, boo
 		}
 
 		if errors.Is(err, errDXGIAccessLost) {
-			slog.Warn("sessao DXGI perdida (troca de resolucao, bloqueio ou UAC); reinicializando")
+			slog.Warn("sessao DXGI perdida (troca de resolucao, bloqueio ou UAC); reinicializando", "monitor", s.outputIndex)
 		} else {
-			slog.Warn("erro na captura DXGI; recuando temporariamente para GDI", "erro", err)
+			slog.Warn("erro na captura DXGI; recuando temporariamente para GDI", "monitor", s.outputIndex, "erro", err)
 		}
 
 		s.dxgi.Close()
@@ -109,7 +150,7 @@ func (s *ScreenCapturer) captureGDIFallback(quality int) ([]byte, bool, error) {
 		}
 	}
 
-	img, err := screenshot.CaptureDisplay(0)
+	img, err := screenshot.CaptureDisplay(int(s.outputIndex))
 	if err != nil {
 		return nil, false, err
 	}
@@ -151,6 +192,39 @@ func (s *ScreenCapturer) Close() {
 		s.dxgi.Close()
 		s.dxgi = nil
 	}
+}
+
+// ListarDisplays retorna informacoes sobre todos os displays disponíveis.
+// Usa kbinani/screenshot para obter o numero de monitores e suas dimensoes.
+func ListarDisplays() []DisplayInfo {
+	numDisplays := screenshot.NumActiveDisplays()
+	resultado := make([]DisplayInfo, 0, numDisplays)
+
+	for i := 0; i < numDisplays; i++ {
+		display := screenshot.GetDisplayInfo(i)
+		resultado = append(resultado, DisplayInfo{
+			ID:      i,
+			Name:    displayDeviceName(i),
+			Ativo:   i == 0, // primario considerado ativo
+			Largura: display.Rect.Width(),
+			Altura:  display.Rect.Height(),
+		})
+	}
+
+	return resultado
+}
+
+// displayDeviceName retorna um nome amigável para o display (fallback para "Monitor N").
+func displayDeviceName(index int) string {
+	// kbinani/screenshot nao expande nomes amigaveis diretamente; usamos convenção.
+	return fmtDisplayName(index)
+}
+
+func fmtDisplayName(index int) string {
+	if index == 0 {
+		return "Monitor Principal"
+	}
+	return fmt.Sprintf("Monitor %d", index+1)
 }
 
 // CapturarTelaJPEG mantem compatibilidade para capturas pontuais fora de sessoes continuas.
