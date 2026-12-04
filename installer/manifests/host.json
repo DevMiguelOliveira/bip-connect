@@ -7,11 +7,11 @@
   "latest": {
     "version": "1.0.1",
     "url": "https://updates.bipconnect.com/downloads/bip-host-1.0.1.exe",
-    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "size": 15728640,
-    "published_at": "2026-12-03T10:00:00Z",
+    "sha256": "b6a3b832d863e8973c49481724c595b473be485d88690c15bb13c5e465ce9f43",
+    "size": 18210304,
+    "published_at": "2026-12-04T00:00:00Z",
     "mandatory": false,
-    "changelog": "Correções de estabilidade e melhorias na captura de tela."
+    "changelog": "Transferência de arquivos real, multi-monitor, chat de texto, rate limiting, testes E2E e servidor de atualizações."
   },
   "updated_at": "2026-12-03T10:00:00Z"
 }

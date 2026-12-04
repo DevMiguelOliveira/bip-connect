@@ -7,11 +7,11 @@
   "latest": {
     "version": "1.0.1",
     "url": "https://updates.bipconnect.com/downloads/bip-admin-1.0.1.exe",
-    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "size": 18350080,
-    "published_at": "2026-12-03T10:00:00Z",
+    "sha256": "24136ee3b57a647865c822b4e30fd158f0adae2c1b315fac20b55aefd6c9710a",
+    "size": 13180928,
+    "published_at": "2026-12-04T00:00:00Z",
     "mandatory": false,
-    "changelog": "Nova tela de gerenciamento de usuários e auto-update integrado."
+    "changelog": "Painel administrativo Wails com auto-update integrado, permissões de usuário e gerenciamento de hosts."
   },
   "updated_at": "2026-12-03T10:00:00Z"
 }
