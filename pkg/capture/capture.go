@@ -201,13 +201,19 @@ func ListarDisplays() []DisplayInfo {
 	resultado := make([]DisplayInfo, 0, numDisplays)
 
 	for i := 0; i < numDisplays; i++ {
-		display := screenshot.GetDisplayInfo(i)
+		img, err := screenshot.CaptureDisplay(i)
+		largura, altura := 0, 0
+		if err == nil {
+			bounds := img.Bounds()
+			largura = bounds.Dx()
+			altura = bounds.Dy()
+		}
 		resultado = append(resultado, DisplayInfo{
 			ID:      i,
 			Name:    displayDeviceName(i),
 			Ativo:   i == 0, // primario considerado ativo
-			Largura: display.Rect.Width(),
-			Altura:  display.Rect.Height(),
+			Largura: largura,
+			Altura:  altura,
 		})
 	}
 

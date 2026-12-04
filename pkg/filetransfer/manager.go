@@ -128,10 +128,14 @@ func (g *GerenteTransferencia) ListarArquivosHost() []protocol.ArquivoInfo {
 		if info.IsDir() {
 			continue
 		}
+		tamanho := int64(0)
+		if infoFile, err := info.Info(); err == nil {
+			tamanho = infoFile.Size()
+		}
 		resultado = append(resultado, protocol.ArquivoInfo{
 			ID:      info.Name(), // usa o nome do arquivo como ID
 			Nome:    info.Name(),
-			Tamanho: info.Size(),
+			Tamanho: tamanho,
 			Origem:  "host",
 			Status:  "disponivel",
 		})
@@ -571,8 +575,7 @@ func (g *GerenteTransferencia) ListarDownloads() []*TransferenciaDownload {
 
 	lista := make([]*TransferenciaDownload, 0, len(g.downloads))
 	for _, t := range g.downloads {
-		copia := *t
-		lista = append(lista, &copia)
+		lista = append(lista, t)
 	}
 	return lista
 }
@@ -584,8 +587,7 @@ func (g *GerenteTransferencia) ListarUploads() []*TransferenciaUpload {
 
 	lista := make([]*TransferenciaUpload, 0, len(g.uploads))
 	for _, t := range g.uploads {
-		copia := *t
-		lista = append(lista, &copia)
+		lista = append(lista, t)
 	}
 	return lista
 }
@@ -598,8 +600,7 @@ func (g *GerenteTransferencia) ObterDownload(arquivoID string) (*TransferenciaDo
 	if !ok {
 		return nil, false
 	}
-	copia := *t
-	return &copia, true
+	return t, true
 }
 
 // ObterUpload retorna um upload pelo ID.
@@ -610,8 +611,7 @@ func (g *GerenteTransferencia) ObterUpload(arquivoID string) (*TransferenciaUplo
 	if !ok {
 		return nil, false
 	}
-	copia := *t
-	return &copia, true
+	return t, true
 }
 
 // SanitizarNomeArquivo remove caracteres perigosos de um nome de arquivo para prevenir path traversal.

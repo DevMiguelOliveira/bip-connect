@@ -145,6 +145,11 @@ func (s *AuthService) RemoverUsuario(login string) error {
 	return s.gerente.Remover(login)
 }
 
+// RedefinirSenha altera a senha de um usuário existente.
+func (s *AuthService) RedefinirSenha(login, novaSenha string) error {
+	return s.gerente.RedefinirSenha(login, novaSenha)
+}
+
 // gerarToken cria um token de sessão aleatório (256 bits).
 func gerarToken() string {
 	b := make([]byte, 32)

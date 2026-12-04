@@ -1,12 +1,12 @@
 // Camada de compatibilidade: expõe as funções de autenticação geradas pelo Wails
 // (em bindings/github.com/DevMiguelOliveira/bip-connect/controller-app/authservice.ts)
 // através de um objeto authService, mantendo os imports dos componentes funcionando.
-import * as AuthService from "./github.com/DevMiguelOliveira/bip-connect/controller-app/authservice";
+import * as AuthService from "./github.com/DevMiguelOliveira/bip-connect/controller-app/authservice.ts";
 import type {
   AuthResult,
   NovoUsuarioDTO,
   UsuarioDTO,
-} from "./github.com/DevMiguelOliveira/bip-connect/controller-app/models";
+} from "./github.com/DevMiguelOliveira/bip-connect/controller-app/models.ts";
 
 export const authService = {
   Login: (login: string, senha: string) => AuthService.Login(login, senha),

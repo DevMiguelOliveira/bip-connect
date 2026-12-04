@@ -25,7 +25,12 @@ fi
 
 # 1. Iniciar Signal Worker
 echo "[1/3] Iniciando Signal Worker..."
-if [ -f ~/bip-connect/cloud/signal-worker/server.js ]; then
+if [ -f ~/bip-connect/cloud/signal-worker/server.cjs ]; then
+    cd ~/bip-connect/cloud/signal-worker
+    nohup node server.cjs > ~/bip-connect/logs/signal-worker.log 2>&1 &
+    SIGNAL_PID=$!
+    echo "    Signal Worker iniciado (PID: $SIGNAL_PID)"
+elif [ -f ~/bip-connect/cloud/signal-worker/server.js ]; then
     cd ~/bip-connect/cloud/signal-worker
     nohup node server.js > ~/bip-connect/logs/signal-worker.log 2>&1 &
     SIGNAL_PID=$!
@@ -65,8 +70,8 @@ echo "========================================"
 echo "  Servidores iniciados com sucesso!"
 echo "========================================"
 echo ""
-echo "  Signal Worker:  http://$(hostname -I | awk '{print $1}'):8080"
-echo "  Atualizações:   http://$(hostname -I | awk '{print $1}'):3000"
+echo "  Signal Worker:  http://$(hostname -i | awk '{print $1}'):8080"
+echo "  Atualizações:   http://$(hostname -i | awk '{print $1}'):3000"
 echo "  Logs:           ~/bip-connect/logs/"
 echo ""
 echo "  Para parar os serviços:"

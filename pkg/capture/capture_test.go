@@ -8,7 +8,7 @@ import (
 )
 
 func TestScreenCapturerDXGI(t *testing.T) {
-	sc := NewScreenCapturer()
+	sc := NewScreenCapturer(0)
 	defer sc.Close()
 
 	t.Logf("Backend ativo: %s", sc.Backend())

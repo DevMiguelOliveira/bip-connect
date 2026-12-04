@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { authService } from "../../bindings/authservice";
+import { authService } from "../authservice";
 
 export type LoginMode = "login" | "admin";
 

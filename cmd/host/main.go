@@ -647,6 +647,22 @@ func (a *hostAgent) attachInputChannel(dc *webrtc.DataChannel) {
 }
 
 
+func (a *hostAgent) attachFileChannel(dc *webrtc.DataChannel) {
+	dc.OnMessage(func(m webrtc.DataChannelMessage) {
+		slog.Info("mensagem recebida no DataChannel de arquivos", "tamanho", len(m.Data))
+	})
+}
+
+func (a *hostAgent) attachChatChannel(dc *webrtc.DataChannel) {
+	dc.OnMessage(func(m webrtc.DataChannelMessage) {
+		slog.Info("mensagem recebida no DataChannel de chat", "tamanho", len(m.Data))
+		// Echo de volta para o controller
+		if err := dc.Send(m.Data); err != nil {
+			slog.Warn("falha ao enviar resposta de chat", "erro", err)
+		}
+	})
+}
+
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)

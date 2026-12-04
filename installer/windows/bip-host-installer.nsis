@@ -87,10 +87,7 @@ FunctionEnd
 !insertmacro MUI_UNPAGE_FINISH
 
 !define MUI_ABORTWARNING
-!define MUI_ICON "build\appicon.png"
-!define MUI_UNICON "build\appicon.png"
-
-!insertmacro MUI_NAME "${APP_NAME}"
+!define MUI_NAME "${APP_NAME}"
 !insertmacro MUI_VERSION "${APP_VERSION}"
 !insertmacro MUI_PUBLISHER "${APP_PUBLISHER}"
 

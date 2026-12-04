@@ -20,6 +20,16 @@ export interface AuditLog {
     "ended_at": string;
 }
 
+/**
+ * AuthResult é o retorno da operação de autenticação.
+ */
+export interface AuthResult {
+    "token": string;
+    "nome": string;
+    "role": string;
+    "login": string;
+}
+
 export interface HostEnrollment {
     "code": string;
     "hostId": string;
@@ -52,4 +62,35 @@ export interface ManagedHost {
     "createdAt": string;
     "revokedAt": string;
     "status": string;
+}
+
+/**
+ * NovoUsuarioDTO representa os dados para criação de usuário.
+ */
+export interface NovoUsuarioDTO {
+    "login": string;
+    "nome": string;
+
+    /**
+     * "admin" ou "operador"
+     */
+    "role": string;
+    "senha": string;
+    "permissoes"?: string[] | null;
+}
+
+/**
+ * UsuarioDTO representa um usuário para exposição ao frontend (sem senha).
+ */
+export interface UsuarioDTO {
+    "id": string;
+    "login": string;
+    "nome": string;
+    "role": string;
+    "ativo": boolean;
+
+    /**
+     * ex: ["visual", "controle", "arquivos"]
+     */
+    "permissoes": string[] | null;
 }

@@ -4,7 +4,7 @@
 echo "=== Status dos Serviços Bip Connect ==="
 echo ""
 
-IP=$(hostname -I | awk '{print $1}')
+IP=$(hostname -i | awk '{print $1}')
 echo "IP do dispositivo: ${IP:-não disponível}"
 echo ""
 

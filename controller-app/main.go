@@ -20,12 +20,17 @@ const (
 )
 
 func main() {
+	authService, err := NovoAuthService("data/usuarios")
+	if err != nil {
+		log.Fatalf("falha ao inicializar serviço de autenticação: %v", err)
+	}
+
 	app := application.New(application.Options{
 		Name:        "Bip Connect Admin",
 		Description: "Painel de suporte remoto corporativo — Bip Connect",
 		Services: []application.Service{
 			application.NewService(NewAdminService()),
-			application.NewService(NovoAuthService("data/usuarios")),
+			application.NewService(authService),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

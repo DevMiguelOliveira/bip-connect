@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
-import { authService } from "../../bindings/authservice";
-import type { NovoUsuarioDTO, UsuarioDTO } from "../../bindings/authservice";
+import { authService } from "../authservice";
+import type { NovoUsuarioDTO, UsuarioDTO } from "../authservice";
 
 export default function Usuarios() {
   const auth = authService;

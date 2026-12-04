@@ -28,7 +28,7 @@ func TestReenrollHostUsesSavedHostID(t *testing.T) {
 	existing := hostidentity.Identity{HostID: "store-17", Token: "old-token"}
 	expected := hostidentity.Identity{HostID: "store-17", Token: "new-token"}
 	var gotHostID string
-	registrar := func(_ context.Context, _, code, _, hostID string) (hostidentity.Identity, error) {
+	registrar := func(_ context.Context, _ string, code string, _ string, hostID string) (hostidentity.Identity, error) {
 		if code != "one-time-code" {
 			t.Fatalf("enrollment code = %q, want %q", code, "one-time-code")
 		}
