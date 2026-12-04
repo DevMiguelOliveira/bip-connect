@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { authService } from "../authservice";
 import type { NovoUsuarioDTO, UsuarioDTO } from "../authservice";
 
@@ -31,7 +31,7 @@ export default function Usuarios() {
     }
   }, [auth]);
 
-  useCallback(() => {
+  useEffect(() => {
     carregarUsuarios();
   }, [carregarUsuarios]);
 

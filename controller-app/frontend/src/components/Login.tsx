@@ -19,6 +19,11 @@ export default function Login({
     async (event: React.FormEvent) => {
       event.preventDefault();
       setError("");
+      if (!loginInput.trim() || !senhaInput.trim()) {
+        setError("Preencha todos os campos obrigatórios.");
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       try {
         const result = await authService.Login(loginInput.trim(), senhaInput);
