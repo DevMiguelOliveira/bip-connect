@@ -156,7 +156,7 @@ O workflow `.github/workflows/release.yml` executa testes e builds, gera checksu
 ### Opções futuras para evitar avisos do Windows
 
 - **Microsoft Store:** a [inscrição de desenvolvedor](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/open-a-developer-account) está atualmente disponível sem taxa; pacotes MSIX/AppX submetidos e aprovados são assinados pela Microsoft. Isso exige empacotar e [submeter o aplicativo](https://learn.microsoft.com/en-us/windows/apps/distribute-through-store/how-to-distribute-your-win32-app-through-microsoft-store), atender às políticas da Loja e passar pela certificação. Avaliaremos se o painel e o agente podem ser distribuídos desse modo.
-- **SignPath Foundation:** pode oferecer Authenticode sem custo para projetos elegíveis de código aberto, sujeito a [requisitos de elegibilidade](https://signpath.org/terms.html), licença OSI, manutenção, revisão e aprovação manual de cada release. O certificado identifica a SignPath Foundation como publisher. O repositório ainda não tem uma licença de código aberto definida; não escolha nem adicione uma licença sem decisão explícita sobre os direitos de uso e redistribuição.
+- **SignPath Foundation:** pode oferecer Authenticode sem custo para projetos elegíveis de código aberto, sujeito a [requisitos de elegibilidade](https://signpath.org/terms.html), licença OSI, manutenção, revisão e aprovação manual de cada release. O certificado identifica a SignPath Foundation como publisher. O projeto é distribuído sob a licença MIT. Consulte o arquivo `LICENSE` para os termos completos.
 
 O workflow `.github/workflows/release.yml` é acionado ao enviar uma tag SemVer no formato `v*`, por exemplo:
 

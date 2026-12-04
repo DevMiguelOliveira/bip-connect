@@ -6,6 +6,92 @@ const FALLBACK_STUN_SERVERS = [
   { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] },
 ];
 
+// Configurações TURN disponíveis (suporta até 3 servidores TURN para fallback).
+const TURN_CONFIGS = [
+  { keyId: "TURN_KEY_ID", apiToken: "TURN_KEY_API_TOKEN", nome: "TURN Primário" },
+  { keyId: "TURN_KEY_ID_2", apiToken: "TURN_KEY_API_TOKEN_2", nome: "TURN Secundário" },
+  { keyId: "TURN_KEY_ID_3", apiToken: "TURN_KEY_API_TOKEN_3", nome: "TURN Terciário" },
+];
+
+// Cache de health check dos servidores TURN (5 minutos).
+const turnHealthCache = new Map(); // chave = nome, valor: { saudavel: boolean, verificadoEm: number }
+const TURN_HEALTH_INTERVAL_MS = 5 * 60 * 1000;
+
+// Verifica se um servidor TURN está saudável tentando gerar credenciais.
+async function verificarSaudeTurn(config, env) {
+  const agora = Date.now();
+  const cache = turnHealthCache.get(config.nome);
+  if (cache && agora - cache.verificadoEm < TURN_HEALTH_INTERVAL_MS) {
+    return cache.saudavel;
+  }
+
+  let saudavel = false;
+  const keyId = env[config.keyId];
+  const apiToken = env[config.apiToken];
+
+  if (keyId && apiToken) {
+    try {
+      const endpoint = `https://rtc.live.cloudflare.com/v1/turn/keys/${keyId}/credentials/generate-ice-servers`;
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ttl: 300 }), // TTL curto para health check
+        cf: { cacheEverything: false },
+      });
+      saudavel = resp.ok;
+    } catch {
+      saudavel = false;
+    }
+  }
+
+  turnHealthCache.set(config.nome, { saudavel, verificadoEm: agora });
+  return saudavel;
+}
+
+// Retorna servidores ICE ordenados: TURN saudáveis primeiro, depois STUN fallback.
+async function getICEServersOrdenados(env) {
+  const turnServers = [];
+
+  // Verifica saúde de cada TURN configurado
+  for (const config of TURN_CONFIGS) {
+    const saudavel = await verificarSaudeTurn(config, env);
+    if (saudavel) {
+      const keyId = env[config.keyId];
+      const apiToken = env[config.apiToken];
+      try {
+        const endpoint = `https://rtc.live.cloudflare.com/v1/turn/keys/${keyId}/credentials/generate-ice-servers`;
+        const resp = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ ttl: TURN_CREDENTIAL_TTL_SECONDS }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.iceServers && Array.isArray(data.iceServers)) {
+            turnServers.push(...data.iceServers);
+          }
+        }
+      } catch {
+        // Ignora erro individual, continua para próximo TURN
+      }
+    }
+  }
+
+  // Se nenhum TURN estiver saudável, retorna apenas STUN
+  if (turnServers.length === 0) {
+    return [...FALLBACK_STUN_SERVERS];
+  }
+
+  // TURNs saudáveis primeiro, seguidos de STUN como backup
+  return [...turnServers, ...FALLBACK_STUN_SERVERS];
+}
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -70,11 +156,29 @@ export class SignalingRoom extends DurableObject {
           "ALTER TABLE controller_ws_tickets ADD COLUMN host_id TEXT NOT NULL DEFAULT ''"
         );
       }
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS rate_limits (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          client_ip TEXT NOT NULL,
+          endpoint TEXT NOT NULL,
+          request_count INTEGER NOT NULL DEFAULT 1,
+          window_start INTEGER NOT NULL,
+          UNIQUE(client_ip, endpoint)
+        );
+        CREATE INDEX IF NOT EXISTS idx_rate_limits_ip_endpoint ON rate_limits (client_ip, endpoint);
+      `);
     });
   }
 
   async fetch(request) {
     const url = new URL(request.url);
+    const clientIp = request.headers.get("cf-connecting-ip") || "unknown";
+
+    // Rate limiting: protege endpoints contra abuso e brute force.
+    const rateLimitResult = await this.checkRateLimit(clientIp, url.pathname);
+    if (rateLimitResult) {
+      return rateLimitResult;
+    }
 
     if (url.pathname === "/hosts") {
       if (!isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN)) {
@@ -147,6 +251,91 @@ export class SignalingRoom extends DurableObject {
     }
 
     return jsonResponse({ error: "not_found" }, 404);
+  }
+
+  // Verifica rate limiting por IP e endpoint. Retorna uma resposta 429 se excedido, ou undefined se permitido.
+  async checkRateLimit(clientIp, endpoint) {
+    const now = Date.now();
+    const windowMs = 60 * 1000; // janela de 1 minuto
+
+    // Limites por endpoint (requisições por janela de 1 minuto).
+    const limits = {
+      "/enroll": 5,
+      "/enrollments": 10,
+      "/ws-tickets": 10,
+      "/ice-servers": 30,
+      "/ws": 10,
+      "/hosts": 60,
+      "/managed-hosts": 60,
+      "/audit": 60,
+    };
+
+    const limit = limits[endpoint] ?? 60;
+
+    let row;
+    try {
+      row = this.ctx.storage.sql
+        .exec(
+          `SELECT request_count, window_start FROM rate_limits
+           WHERE client_ip = ? AND endpoint = ?`,
+          clientIp,
+          endpoint
+        )
+        .toArray()[0];
+    } catch {
+      return undefined; // se o banco falhar, não bloqueia (fail-open)
+    }
+
+    if (!row) {
+      // Primeira requisição nesta janela.
+      try {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO rate_limits (client_ip, endpoint, request_count, window_start)
+           VALUES (?, ?, 1, ?)`,
+          clientIp,
+          endpoint,
+          now
+        );
+      } catch {}
+      return undefined;
+    }
+
+    // Se a janela expirou, reinicia o contador.
+    if (now - row.window_start >= windowMs) {
+      try {
+        this.ctx.storage.sql.exec(
+          `UPDATE rate_limits
+           SET request_count = 1, window_start = ?
+           WHERE client_ip = ? AND endpoint = ?`,
+          now,
+          clientIp,
+          endpoint
+        );
+      } catch {}
+      return undefined;
+    }
+
+    // Janela ainda ativa: incrementa o contador.
+    const nextCount = row.request_count + 1;
+    if (nextCount > limit) {
+      return jsonResponse(
+        { error: "rate_limited", retry_after: Math.ceil((row.window_start + windowMs - now) / 1000) },
+        429
+      );
+    }
+
+    try {
+      this.ctx.storage.sql.exec(
+        `UPDATE rate_limits
+         SET request_count = ?
+         WHERE client_ip = ? AND endpoint = ?`,
+        nextCount,
+        clientIp,
+        endpoint
+      );
+    } catch {}
+
+    return undefined;
   }
 
   handleListHosts() {
@@ -584,18 +773,8 @@ export class SignalingRoom extends DurableObject {
 }
 
 async function handleIceServers(env) {
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) {
-    return jsonResponse({ iceServers: FALLBACK_STUN_SERVERS });
-  }
-
-  const cfResp = await requestTurnCredentials(env);
-
-  if (!cfResp.ok) {
-    return jsonResponse({ error: "turn_generation_failed" }, 502);
-  }
-
-  const data = await cfResp.json();
-  return jsonResponse(data);
+  const iceServers = await getICEServersOrdenados(env);
+  return jsonResponse({ iceServers });
 }
 
 export default {
