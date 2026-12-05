@@ -1,19 +1,27 @@
-; Bip Connect Admin - Instalador Windows (NSIS)
+﻿; Bip Connect Admin - Instalador Windows (NSIS)
 ; Compilar com: makensis bip-controller-installer.nsis
-
 !include "MUI2.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
+
+Unicode true
 
 !define APP_NAME "Bip Connect Admin"
 !define APP_FILE "controller-app.exe"
 !define APP_VERSION "1.0.0"
 !define APP_PUBLISHER "Bip Connect"
 !define INSTALLER_NAME "BipConnect-Admin-Setup.exe"
+!define INSTALL_DIR "$PROGRAMFILES64\Bip Connect\Admin"
+!define FRONTEND_DIR "..\..\controller-app\frontend\dist"
 
 RequestExecutionLevel admin
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "..\..\icone Bip Connect.ico"
+!define MUI_UNICON "..\..\icone Bip Connect.ico"
 
 !insertmacro MUI_PAGE_WELCOME
+Page custom ConfigPageCreate ConfigPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -25,22 +33,86 @@ RequestExecutionLevel admin
 
 !insertmacro MUI_LANGUAGE "Portuguese"
 
-Section "MainSection" SEC01
-  SetOutPath "$PROGRAMFILES64\Bip Connect\Admin"
-  File "${APP_FILE}"
+Var /GLOBAL CONFIG_HOSTNAME
+Var /GLOBAL CONFIG_SENHA
 
-  ; Criar atalho no menu iniciar com ícone oficial
-  CreateShortCut "$SMPROGRAMS\Bip Connect Admin.lnk" "$PROGRAMFILES64\Bip Connect\Admin\${APP_FILE}" "" "" 0
+Var /GLOBAL HWND_HOSTNAME
+Var /GLOBAL HWND_SENHA
+
+Function ConfigPageCreate
+  nsDialogs::Create 1018
+  Pop $0
+
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 10 10 380 25 "Configuração inicial do Bip Connect Admin"
+  Pop $0
+
+  ${NSD_CreateLabel} 10 38 380 2 "______________________________________________________________"
+  Pop $0
+
+  ${NSD_CreateLabel} 10 52 260 15 "Nome do computador (hostname):"
+  Pop $0
+  ${NSD_CreateText} 10 68 360 25 ""
+  Pop $HWND_HOSTNAME
+
+  ${NSD_CreateLabel} 10 100 260 15 "Senha de acesso:"
+  Pop $0
+  ${NSD_CreatePassword} 10 116 360 25 ""
+  Pop $HWND_SENHA
+
+  ; Pré-preencher nome da máquina com %COMPUTERNAME%
+  ReadEnvStr $0 "COMPUTERNAME"
+  ${NSD_SetText} $HWND_HOSTNAME $0
+
+  nsDialogs::Show
+FunctionEnd
+
+Function ConfigPageLeave
+  ${NSD_GetText} $HWND_HOSTNAME $CONFIG_HOSTNAME
+  ${NSD_GetText} $HWND_SENHA $CONFIG_SENHA
+
+  ${If} $CONFIG_HOSTNAME == ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Informe o nome do computador (hostname)."
+    Abort
+  ${EndIf}
+
+  ${If} $CONFIG_SENHA == ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Informe a senha de acesso."
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Section "MainSection" SEC01
+
+  ; Define o diretório de instalação padrão
+  SetOutPath "$INSTDIR"
+
+  ; Copia o executável principal (build do controller-app.exe deve ser feito antes do makensis)
+  File "..\..\controller-app\controller-app.exe"
+
+  ; Copia todos os arquivos do frontend (dist)
+  File /r "${FRONTEND_DIR}\*.*"
+
+  ; Provisionamento seguro: passa nome e senha via argumentos de linha de comando,
+  ; sem gravar senha em texto puro em disco.
+  ExecWait '"$INSTDIR\controller-app.exe" --provision --hostname "$CONFIG_HOSTNAME" --senha "$CONFIG_SENHA"'
+
+  ; Criar atalho no menu iniciar
+  CreateShortCut "$SMPROGRAMS\Bip Connect Admin.lnk" "$INSTDIR\${APP_FILE}" "" "" 0
 
   ; Registrar no registro do Windows
-  WriteRegStr HKLM "Software\Bip Connect\Admin" "InstallDir" "$PROGRAMFILES64\Bip Connect\Admin"
+  WriteRegStr HKLM "Software\Bip Connect\Admin" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Bip Connect\Admin" "Version" "${APP_VERSION}"
   WriteRegStr HKLM "Software\Bip Connect\Admin" "Executable" "${APP_FILE}"
+  WriteRegStr HKLM "Software\Bip Connect\Admin" "Hostname" "$CONFIG_HOSTNAME"
 
   ; Configurar desinstalador
-  WriteUninstaller "$PROGRAMFILES64\Bip Connect\Admin\uninstall.exe"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "DisplayName" "${APP_NAME}"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "UninstallString" "$PROGRAMFILES64\Bip Connect\Admin\uninstall.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "UninstallString" "$INSTDIR\uninstall.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "Publisher" "${APP_PUBLISHER}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "Version" "${APP_VERSION}"
 
@@ -48,8 +120,11 @@ SectionEnd
 
 Section "Uninstall"
   ; Remover arquivos
-  Delete "$PROGRAMFILES64\Bip Connect\Admin\${APP_FILE}"
-  Delete "$PROGRAMFILES64\Bip Connect\Admin\uninstall.exe"
+  Delete "$INSTDIR\${APP_FILE}"
+  Delete "$INSTDIR\uninstall.exe"
+  Delete "$INSTDIR\config.ini"
+  Delete "$INSTDIR\index.html"
+  RMDir /r "$INSTDIR\assets"
 
   ; Remover atalho
   Delete "$SMPROGRAMS\Bip Connect Admin.lnk"
@@ -59,7 +134,7 @@ Section "Uninstall"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin"
 
   ; Remover diretório se vazio
-  RMDir "$PROGRAMFILES64\Bip Connect\Admin"
+  RMDir "$INSTDIR"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
