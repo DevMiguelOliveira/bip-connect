@@ -2,6 +2,7 @@ services:
   - type: web
     name: bip-connect-update-server
     env: node
+    rootDirectory: cloud/update-server
     buildCommand: npm install
     startCommand: npm start
     envVars:
