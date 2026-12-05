@@ -890,6 +890,12 @@ input::placeholder {
   color: #f4a1a8;
 }
 
+.notice--success {
+  border-color: rgba(66, 207, 154, 0.25);
+  background: rgba(66, 207, 154, 0.06);
+  color: #79dfb6;
+}
+
 .confirm-dialog {
   width: min(440px, calc(100vw - 32px));
   padding: 26px;

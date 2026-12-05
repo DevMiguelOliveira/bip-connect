@@ -28,7 +28,11 @@ export interface AuthResult {
     "nome": string;
     "role": string;
     "login": string;
-    "permissoes": string[];
+
+    /**
+     * ex: ["visual", "controle", "arquivos"]
+     */
+    "permissoes": string[] | null;
 }
 
 export interface HostEnrollment {

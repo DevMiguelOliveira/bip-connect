@@ -1,80 +1,17 @@
-; Bip Connect Controller - Instalador Windows (NSIS)
+; Bip Connect Admin - Instalador Windows (NSIS)
 ; Compilar com: makensis bip-controller-installer.nsis
 
+!include "MUI2.nsh"
+
 !define APP_NAME "Bip Connect Admin"
-!define APP_FILE "controller.exe"
+!define APP_FILE "controller-app.exe"
 !define APP_VERSION "1.0.0"
 !define APP_PUBLISHER "Bip Connect"
 !define INSTALLER_NAME "BipConnect-Admin-Setup.exe"
-!define APP_ICON "${APP_FILE}"
-!define INSTALL_DIR "$PROGRAMFILES64\Bip Connect\Admin"
-!define REG_KEY "HKLM\Software\Bip Connect\Admin"
-!define UNINSTALL_KEY "HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin"
 
 RequestExecutionLevel admin
 
-InstallDir "$PROGRAMFILES64\Bip Connect\Admin"
-
-ShowInstDetails show
-ShowUnInstDetails show
-
-Section "MainSection" SEC01
-  SetOutPath "$INSTALL_DIR"
-  File "${APP_FILE}"
-
-  ; Criar atalho no menu iniciar com ícone oficial
-  CreateShortCut "$SMPROGRAMS\Bip Connect Admin.lnk" "$INSTALL_DIR\${APP_FILE}" "" "$INSTALL_DIR\${APP_ICON}" 0
-
-  ; Registrar no registro do Windows
-  WriteRegStr ${REG_KEY} "InstallDir" "$INSTALL_DIR"
-  WriteRegStr ${REG_KEY} "Version" "${APP_VERSION}"
-  WriteRegStr ${REG_KEY} "Executable" "${APP_FILE}"
-
-  ; Configurar desinstalador
-  WriteUninstaller "$INSTALL_DIR\uninstall.exe"
-  WriteRegStr ${UNINSTALL_KEY} "DisplayName" "Bip Connect Admin"
-  WriteRegStr ${UNINSTALL_KEY} "UninstallString" "$INSTALL_DIR\uninstall.exe"
-  WriteRegStr ${UNINSTALL_KEY} "DisplayIcon" "$INSTALL_DIR\${APP_ICON}"
-  WriteRegStr ${UNINSTALL_KEY} "Publisher" "${APP_PUBLISHER}"
-  WriteRegStr ${UNINSTALL_KEY} "Version" "${APP_VERSION}"
-
-  ; Adicionar ao firewall do Windows
-  ExecWait 'netsh advfirewall firewall add rule name="Bip Connect Admin" dir=out program="$INSTALL_DIR\${APP_FILE}" action=allow enable=yes' "$INSTALL_DIR"
-
-SectionEnd
-
-Section "Uninstall"
-  ; Remover regra do firewall
-  ExecWait 'netsh advfirewall firewall delete rule name="Bip Connect Admin"' "$INSTALL_DIR"
-
-  ; Remover arquivos
-  Delete "$INSTALL_DIR\${APP_FILE}"
-  Delete "$INSTALL_DIR\uninstall.exe"
-
-  ; Remover atalho
-  Delete "$SMPROGRAMS\Bip Connect Admin.lnk"
-
-  ; Remover registro
-  DeleteRegKey ${REG_KEY}
-  DeleteRegKey ${UNINSTALL_KEY}
-
-  ; Remover diretório se vazio
-  RMDir "$INSTALL_DIR"
-SectionEnd
-
-Function .onInit
-  ReadRegStr $R0 ${REG_KEY} "InstallDir"
-  ${If} $R0 != ""
-    MessageBox MB_OKCANCEL "O Bip Connect Admin já está instalado em `$R0`. Deseja reinstalar?" IDOK next IDCANCEL abort
-    next:
-    SetOutPath $R0
-    File "${APP_FILE}"
-  ${EndIf}
-FunctionEnd
-
-Function abort
-  Abort
-FunctionEnd
+!define MUI_ABORTWARNING
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -86,13 +23,45 @@ FunctionEnd
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 
-!define MUI_ABORTWARNING
-!define MUI_NAME "${APP_NAME}"
-!insertmacro MUI_VERSION "${APP_VERSION}"
-!insertmacro MUI_PUBLISHER "${APP_PUBLISHER}"
+!insertmacro MUI_LANGUAGE "Portuguese"
 
-LangString welcome_text ${LANG_PORTUGUESE} "Bem-vindo ao assistente de instalação do Bip Connect Admin.\n\nEste instalador irá instalar o painel administrativo Bip Connect Admin.\n\nConfigure o administrador inicial via BIP_ADMIN_LOGIN e BIP_ADMIN_SENHA antes da primeira execução."
-!insertmacro MUI_TEXT WELCOME_PAGE_TEXT welcome_text
+Section "MainSection" SEC01
+  SetOutPath "$PROGRAMFILES64\Bip Connect\Admin"
+  File "${APP_FILE}"
 
-LangString finish_text ${LANG_PORTUGUESE} "O Bip Connect Admin foi instalado com sucesso.\n\nDefina o administrador inicial via BIP_ADMIN_LOGIN e BIP_ADMIN_SENHA antes da primeira execução."
-!insertmacro MUI_TEXT FINISH_PAGE_TEXT finish_text
+  ; Criar atalho no menu iniciar com ícone oficial
+  CreateShortCut "$SMPROGRAMS\Bip Connect Admin.lnk" "$PROGRAMFILES64\Bip Connect\Admin\${APP_FILE}" "" "" 0
+
+  ; Registrar no registro do Windows
+  WriteRegStr HKLM "Software\Bip Connect\Admin" "InstallDir" "$PROGRAMFILES64\Bip Connect\Admin"
+  WriteRegStr HKLM "Software\Bip Connect\Admin" "Version" "${APP_VERSION}"
+  WriteRegStr HKLM "Software\Bip Connect\Admin" "Executable" "${APP_FILE}"
+
+  ; Configurar desinstalador
+  WriteUninstaller "$PROGRAMFILES64\Bip Connect\Admin\uninstall.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "UninstallString" "$PROGRAMFILES64\Bip Connect\Admin\uninstall.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "Publisher" "${APP_PUBLISHER}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin" "Version" "${APP_VERSION}"
+
+SectionEnd
+
+Section "Uninstall"
+  ; Remover arquivos
+  Delete "$PROGRAMFILES64\Bip Connect\Admin\${APP_FILE}"
+  Delete "$PROGRAMFILES64\Bip Connect\Admin\uninstall.exe"
+
+  ; Remover atalho
+  Delete "$SMPROGRAMS\Bip Connect Admin.lnk"
+
+  ; Remover registro
+  DeleteRegKey HKLM "Software\Bip Connect\Admin"
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectAdmin"
+
+  ; Remover diretório se vazio
+  RMDir "$PROGRAMFILES64\Bip Connect\Admin"
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT SEC01 "Instala o painel administrativo Bip Connect Admin"
+!insertmacro MUI_FUNCTION_DESCRIPTION_END

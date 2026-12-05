@@ -4,8 +4,10 @@ import type { AuditLog, HostInfo, ManagedHost } from "../bindings/github.com/Dev
 import Login from "./components/Login";
 import RemoteSessionTab from "./components/RemoteSessionTab";
 import Usuarios from "./components/Usuarios";
+import Perfil from "./components/Perfil";
+import Configuracoes from "./components/Configuracoes";
 
-type ActiveTab = "hosts" | "audit" | "usuarios" | `session:${string}`;
+type ActiveTab = "hosts" | "audit" | "usuarios" | "perfil" | "settings" | `session:${string}`;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("hosts");
@@ -50,6 +52,14 @@ const [usuarioLogado, setUsuarioLogado] = useState<{ nome: string; role: string;
   const handleCloseSession = (hostId: string) => {
     setOpenSessions((prev) => prev.filter((s) => s.id !== hostId));
     setActiveTab((curr) => (curr === `session:${hostId}` ? "hosts" : curr));
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem("bip-auth-token");
+    localStorage.removeItem("bip-usuario-logado");
+    setUsuarioLogado(null);
+    setIsAuthenticated(false);
+    setActiveTab("hosts");
   };
 
   const refreshData = useCallback(async (silent = false) => {
@@ -273,6 +283,22 @@ const [usuarioLogado, setUsuarioLogado] = useState<{ nome: string; role: string;
               <span className="nav-item__icon" aria-hidden="true">👤</span>
               Usuários
             </button>
+            <button
+              className={`nav-item${activeTab === "perfil" ? " nav-item--active" : ""}`}
+              onClick={() => setActiveTab("perfil")}
+              aria-current={activeTab === "perfil" ? "page" : undefined}
+            >
+              <span className="nav-item__icon" aria-hidden="true">🙋</span>
+              Perfil
+            </button>
+            <button
+              className={`nav-item${activeTab === "settings" ? " nav-item--active" : ""}`}
+              onClick={() => setActiveTab("settings")}
+              aria-current={activeTab === "settings" ? "page" : undefined}
+            >
+              <span className="nav-item__icon" aria-hidden="true">⚙️</span>
+              Configurações
+            </button>
             {openSessions.map((session) => {
               const tabKey: ActiveTab = `session:${session.id}`;
               return (
@@ -306,6 +332,14 @@ const [usuarioLogado, setUsuarioLogado] = useState<{ nome: string; role: string;
               aria-label={theme === "dark" ? "Alternar para tema claro" : "Alternar para tema escuro"}
             >
               {theme === "dark" ? "☀️" : "☾"}
+            </button>
+            <button
+              className="button button--danger-ghost button--compact"
+              onClick={handleLogout}
+              title="Sair da conta"
+              aria-label="Sair da conta"
+            >
+              Sair
             </button>
           </div>
         </div>
@@ -344,6 +378,10 @@ const [usuarioLogado, setUsuarioLogado] = useState<{ nome: string; role: string;
 
         {activeTab === "usuarios" ? (
           <Usuarios />
+        ) : activeTab === "perfil" ? (
+          <Perfil usuario={usuarioLogado ?? { nome: "", role: "", login: "", permissoes: [] }} />
+        ) : activeTab === "settings" ? (
+          <Configuracoes />
         ) : activeTab === "hosts" ? (
           <section className="content-section">
             <div className="page-heading">
