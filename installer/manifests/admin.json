@@ -6,12 +6,12 @@
   "arch": "amd64",
   "latest": {
     "version": "1.0.1",
-    "url": "https://updates.bipconnect.com/downloads/bip-admin-1.0.1.exe",
-    "sha256": "24136ee3b57a647865c822b4e30fd158f0adae2c1b315fac20b55aefd6c9710a",
-    "size": 13180928,
-    "published_at": "2026-12-04T00:00:00Z",
+    "url": "https://github.com/DevMiguelOliveira/bip-connect/releases/download/v1.0.1/bip-admin-1.0.1.exe",
+    "sha256": "a44efd40f3284b379a13ff184b840334f13c5b43a8b1f19d4b205a6b27c41a8b",
+    "size": 13191680,
+    "published_at": "2026-12-05T00:00:00Z",
     "mandatory": false,
     "changelog": "Painel administrativo Wails com auto-update integrado, permissões de usuário e gerenciamento de hosts."
   },
-  "updated_at": "2026-12-03T10:00:00Z"
+  "updated_at": "2026-12-05T00:00:00Z"
 }
