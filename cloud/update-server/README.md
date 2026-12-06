@@ -32,7 +32,11 @@ node server.js
 - Apenas os manifestos `host.json` e `admin.json` são servidos (lista explícita).
 - Nomes de arquivo são sanitizados para impedir travessia de diretório (`../`).
 - Downloads são servidos como `application/octet-stream` com `Content-Length` e `Accept-Ranges`.
-- Não há autenticação: os manifestos são públicos (apenas metadados de versão). Os binários devem ser hospedados com controle de acesso adequado se necessário.
+- Manifestos (`/manifest/`) são públicos (apenas metadados de versão).
+- Downloads de binários (`/downloads/`) podem ser protegidos com `UPDATE_AUTH_TOKEN`:
+  - Defina a variável de ambiente `UPDATE_AUTH_TOKEN` no servidor.
+  - O cliente Go (`pkg/update`) envia `Authorization: Bearer <token>` via `Client.ComAuthToken()`.
+  - Sem o token configurado, downloads permanecem públicos (compatibilidade com implantações existentes).
 
 ## Deploy
 

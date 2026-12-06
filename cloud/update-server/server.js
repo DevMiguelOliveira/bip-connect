@@ -17,6 +17,11 @@ const DOWNLOAD_DIR = process.env.UPDATE_DOWNLOAD_DIR
 
 const PORT = Number(process.env.PORT || 8787);
 
+// Token de autenticação opcional para proteger downloads de binários.
+// Quando definido, endpoints /downloads/ exigem Authorization: Bearer <token>.
+// Manifestos (/manifest/) continuam públicos (apenas metadados de versão).
+const UPDATE_AUTH_TOKEN = process.env.UPDATE_AUTH_TOKEN || "";
+
 // Arquivos de manifesto permitidos (nomes exatos, sem travessia de diretório).
 const ALLOWED_MANIFESTS = new Set(["host.json", "admin.json"]);
 
@@ -38,6 +43,21 @@ function json(body, status = 200, extraHeaders = {}) {
       ...extraHeaders,
     },
   });
+}
+
+// Verifica autenticação por Bearer token quando UPDATE_AUTH_TOKEN está configurado.
+// Retorna true quando a requisição está autorizada (ou auth não configurada).
+// req.headers é um objeto plain do http.IncomingMessage do Node.js.
+function estaAutenticado(req) {
+  if (!UPDATE_AUTH_TOKEN) return true;
+  const auth = (req.headers["authorization"] || req.headers["Authorization"] || "").toString();
+  const esperado = `Bearer ${UPDATE_AUTH_TOKEN}`;
+  return auth === esperado;
+}
+
+// Retorna uma resposta 401 quando a autenticação é exigida mas não foi fornecida.
+function respostaNaoAutenticado() {
+  return json({ error: "unauthorized" }, 401);
 }
 
 // Sanitiza o nome do arquivo para impedir travessia de diretório (../).
@@ -94,7 +114,13 @@ function handleRequest(req, res) {
   }
 
   // 2. Download de binário: /downloads/<arquivo>.exe
+  // Exige autenticação quando UPDATE_AUTH_TOKEN está configurado (protege binários de acesso público).
   if (pathname.startsWith("/downloads/")) {
+    if (!estaAutenticado(req)) {
+      res.writeHead(401, { ...CORS_HEADERS, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
     const fileName = pathname.slice("/downloads/".length);
     if (!safeName(fileName)) {
       res.writeHead(400, { ...CORS_HEADERS, "Content-Type": "application/json" });
