@@ -3,7 +3,7 @@
 // através de um objeto authService, mantendo os imports dos componentes funcionando.
 // Este arquivo fica fora de bindings/ porque o Wails roda `generate bindings -clean=true`
 // a cada build e apagaria qualquer conteúdo dentro desse diretório.
-import * as AuthService from "../bindings/github.com/DevMiguelOliveira/bip-connect/controller-app/authservice.ts";
+import * as AuthService from "./bindings/github.com/DevMiguelOliveira/bip-connect/controller-app/authservice.ts";
 import type {
   AuthResult,
   NovoUsuarioDTO,
@@ -22,6 +22,8 @@ export const authService = {
     AuthService.AtivarDesativarUsuario(login, ativo),
   RedefinirSenha: (login: string, novaSenha: string) =>
     AuthService.RedefinirSenha(login, novaSenha),
+  VerificarSenha: (login: string, senha: string) =>
+    AuthService.VerificarSenha(login, senha),
   RemoverUsuario: (login: string) => AuthService.RemoverUsuario(login),
   ValidarToken: (token: string) => AuthService.ValidarToken(token),
   Logout: (token: string) => AuthService.Logout(token),

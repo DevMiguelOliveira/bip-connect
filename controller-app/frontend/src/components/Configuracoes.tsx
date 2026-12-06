@@ -71,6 +71,14 @@ export default function Configuracoes({ usuarioLogado }: { usuarioLogado?: { nom
     }
     setAlterandoSenha(true);
     try {
+      const senhaCorreta = await authService.VerificarSenha(
+        usuarioLogado?.login ?? "",
+        senhaAtual
+      );
+      if (!senhaCorreta) {
+        setSenhaErro("A senha atual informada não confere.");
+        return;
+      }
       await authService.RedefinirSenha(usuarioLogado?.login ?? "", novaSenha);
       setSenhaAtual("");
       setNovaSenha("");

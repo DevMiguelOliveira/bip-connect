@@ -101,7 +101,7 @@ Test-ComandoComSaida "go vet (raiz)" { go vet ./... }
 # 4. Build do Host (Windows)
 # =============================================================================
 New-Item -ItemType Directory -Force -Path dist | Out-Null
-Test-ComandoComSaida "Build do bip-host.exe" { go build -trimpath -o dist\bip-host.exe ./cmd/host }
+Test-ComandoComSaida "Build do bip-host.exe" { go build -trimpath -ldflags="-s -w -H=windowsgui" -o dist\bip-host.exe ./cmd/host }
 
 # =============================================================================
 # 5. Build do Controller Legado

@@ -92,17 +92,47 @@ async function getICEServersOrdenados(env) {
   return [...turnServers, ...FALLBACK_STUN_SERVERS];
 }
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type",
-};
+const ALLOWED_ORIGINS = [
+  "http://localhost:5173",   // desenvolvimento local do Vite
+  "http://127.0.0.1:5173",
+  "https://bip-connect-admin.pages.dev",  // substitua pelo domínio real do Admin em produção
+];
+
+function corsHeadersFor(origin) {
+  if (ALLOWED_ORIGINS.includes(origin)) {
+    return {
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Access-Control-Allow-Credentials": "true",
+    };
+  }
+  return {
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  };
+}
+
+function jsonResponse(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...headers,
+    },
+  });
+}
+
+// currentOrigin é preenchido no início de cada requisição para que jsonResponse
+// possa aplicar CORS dinâmico com base na origem do caller.
+let currentOrigin = "";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      ...CORS_HEADERS,
+      ...corsHeadersFor(currentOrigin),
       "Content-Type": "application/json",
       "Cache-Control": "no-store",
     },
@@ -624,7 +654,7 @@ export class SignalingRoom extends DurableObject {
 
     const requestedHostId = (url.searchParams.get("host_id") || "").trim();
     const legacyControllerAuthorized = role === "controller"
-      && isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN, true);
+      && isAuthorized(request, this.env.SIGNAL_CONTROLLER_AUTH_TOKEN);
     const ticketAuthorized = role === "controller"
       && await this.consumeWebSocketTicket(url.searchParams.get("ticket"), peerId, requestedHostId);
     const authorized = role === "controller"
@@ -780,9 +810,10 @@ async function handleIceServers(env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    currentOrigin = request.headers.get("Origin") || "";
 
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: corsHeadersFor(currentOrigin) });
     }
 
     if (url.pathname === "/health") {

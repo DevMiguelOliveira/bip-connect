@@ -29,12 +29,10 @@ test("fails closed when a role secret is missing or unknown", () => {
   assert.equal(isAuthorized(bearerRequest("host-secret"), ""), false);
 });
 
-test("accepts query tokens only when explicitly enabled", () => {
+test("rejects query tokens (token only via Authorization Bearer header)", () => {
   const request = new Request("https://signal.example/ws?token=controller-secret");
 
-  assert.equal(isAuthorized(request, env.SIGNAL_CONTROLLER_AUTH_TOKEN, true), true);
   assert.equal(isAuthorized(request, env.SIGNAL_CONTROLLER_AUTH_TOKEN), false);
-  assert.equal(isAuthorized(request, env.SIGNAL_HOST_AUTH_TOKEN, true), false);
 });
 
 test("generates unique secrets and verifies stored hashes", async () => {
