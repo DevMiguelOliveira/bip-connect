@@ -36,3 +36,9 @@ VALIDAR_BUILD_OUT.txt
 # Ícones na raiz (não versionar)
 *.ico
 *.png
+
+# Artefatos de sessão do navegador (Playwright MCP)
+.playwright-mcp/
+
+# Bindings Wails gerados (não versionar; gerados via wails3 generate bindings)
+controller-app/frontend/src/bindings/
