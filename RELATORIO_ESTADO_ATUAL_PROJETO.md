@@ -12,7 +12,7 @@
 
 O Bip Connect é uma solução de suporte remoto para Windows baseada em WebRTC, Workers da Cloudflare (Durable Objects + SQLite) e um painel administrativo desktop (Wails 3 + Go + React + TypeScript). O projeto está em **estágio avançado de desenvolvimento**: a arquitetura core está implementada e funcional, com captura de tela, input remoto, identidade DPAPI, sinalização WebRTC, TURN, auditoria, enrolamento de hosts, auto-update e instaladores NSIS já prontos.
 
-**Não está ainda pronto para uso em produção real.** Pendentes de execução pelo usuário: validação de build completa (`.\VALIDAR_BUILD.ps1`), compilação e teste de instaladores NSIS em máquina limpa, deploy do Signal Worker na Cloudflare com secrets, publicação do servidor de atualizações em `updates.bipconnect.com`, e code signing Authenticode (aguarda certificado).
+**Não está ainda pronto para uso em produção real.** Pendentes de execução pelo usuário: validação de build completa (`.\VALIDAR_BUILD.ps1`), compilação e teste de instaladores NSIS em máquina limpa, deploy do Signal Worker na Cloudflare com secrets, publicação do servidor de atualizações em `https://bip-connect.onrender.com/`, e code signing Authenticode (aguarda certificado).
 
 ---
 
@@ -77,7 +77,7 @@ A Fase 2 (produção e distribuição) **não foi iniciada**. Itens em ordem de 
 1. **Validação de build completa** — Executar `.\VALIDAR_BUILD.ps1` no Windows (13 passos: testes Go, go vet, builds dos executáveis, npm ci/audit/build/testes, testes do signal-worker, wrangler dry-run, wails3 build). Nunca foi executado na máquina atual.
 2. **Compilar e testar instaladores NSIS em máquina limpa** — `makensis bip-host-installer.nsis` e `bip-controller-installer.nsis` já reescritos (MUI2.nsh, $PROGRAMFILES64), mas nunca testados em VM sem ferramentas de desenvolvimento.
 3. **Deploy do Signal Worker na Cloudflare** — `wrangler deploy` com secrets `SIGNAL_CONTROLLER_AUTH_TOKEN`, `SIGNAL_HOST_AUTH_TOKEN`, `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`. Ainda não feito em produção.
-4. **Publicar servidor de atualizações em `updates.bipconnect.com`** — `cloud/update-server/server.js` pronto, mas precisa de DNS, binários com hashes reais e manifestos publicados.
+4. **Publicar servidor de atualizações em `https://bip-connect.onrender.com/`** — `cloud/update-server/server.js` pronto, mas precisa de DNS, binários com hashes reais e manifestos publicados.
 5. **Code signing Authenticode** — Script `installer/windows/sign-installers.ps1` pronto, aguarda certificado do usuário (SignPath ou próprio). Executáveis sem assinatura são bloqueados pelo Windows SmartScreen / Smart App Control.
 6. **Corrigir o `authservice.ts` deletado** — O binding de autenticação foi deletado no working tree (`D` no git status) e precisa ser restaurado antes de qualquer build do frontend.
 
@@ -134,7 +134,7 @@ A Fase 2 (produção e distribuição) **não foi iniciada**. Itens em ordem de 
 - [ ] Compilar instaladores NSIS (`makensis` nos dois `.nsis`)
 - [ ] Testar instaladores em VM Windows limpa (sem ferramentas de desenvolvimento)
 - [ ] Fazer deploy do Signal Worker na Cloudflare com todos os secrets
-- [ ] Publicar servidor de atualizações em `updates.bipconnect.com` com manifestos e binários
+- [ ] Publicar servidor de atualizações em `https://bip-connect.onrender.com/` com manifestos e binários
 - [ ] Configurar code signing Authenticode (certificado SignPath ou próprio)
 - [ ] Validar enrolamento, sessão remota, tela, chat, transferência de arquivo e troca de monitor
 - [ ] Validar revogação de host end-to-end
@@ -156,7 +156,7 @@ A Fase 2 (produção e distribuição) **não foi iniciada**. Itens em ordem de 
 3. Compilar os instaladores NSIS com `makensis`.
 4. Testar os instaladores em uma VM Windows limpa.
 5. Fazer deploy do Signal Worker na Cloudflare com secrets configurados.
-6. Publicar o servidor de atualizações em `updates.bipconnect.com`.
+6. Publicar o servidor de atualizações em `https://bip-connect.onrender.com/`.
 7. Obter certificado Authenticode e assinar os instaladores.
 8. Distribuir para os técnicos da empresa.
 

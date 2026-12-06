@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/DevMiguelOliveira/bip-connect/pkg/update"
 )
 
 const defaultBackendURL = "https://bip-connect-signal.bipconnect.workers.dev"
@@ -59,9 +61,10 @@ type AdminConfig struct {
 
 // AdminService centraliza chamadas autenticadas ao backend de sinalização e auditoria.
 type AdminService struct {
-	baseURL   string
-	authToken string
-	client    *http.Client
+	baseURL     string
+	authToken   string
+	client      *http.Client
+	updateClient *update.Client
 }
 
 // NewAdminService inicializa o serviço lendo variáveis de ambiente do sistema operacional.
@@ -70,10 +73,16 @@ func NewAdminService() *AdminService {
 	if baseURL == "" {
 		baseURL = defaultBackendURL
 	}
+	manifestURL := os.Getenv("BIP_ADMIN_MANIFEST_URL")
+	if manifestURL == "" {
+		manifestURL = "https://bip-connect.onrender.com/manifest/admin.json"
+	}
+	adminUpdateClient := update.NovoClient("bip-admin", "1.0.0", "stable", manifestURL)
 	return &AdminService{
-		baseURL:   baseURL,
-		authToken: os.Getenv("BIP_AUTH_TOKEN"),
-		client:    &http.Client{Timeout: 8 * time.Second},
+		baseURL:       baseURL,
+		authToken:     os.Getenv("BIP_AUTH_TOKEN"),
+		client:        &http.Client{Timeout: 8 * time.Second},
+		updateClient:  adminUpdateClient,
 	}
 }
 
@@ -214,6 +223,50 @@ func (s *AdminService) RevokeHost(hostID string) error {
 	return nil
 }
 
+// ReactivateHost reativa um host que havia sido revogado, tornando-o disponível novamente.
+func (s *AdminService) ReactivateHost(hostID string) error {
+	if s.authToken == "" {
+		return fmt.Errorf("BIP_AUTH_TOKEN não configurado")
+	}
+	req, err := http.NewRequest(http.MethodPost, s.baseURL+"/managed-hosts/"+url.PathEscape(hostID)+"/reactivate", nil)
+	if err != nil {
+		return fmt.Errorf("falha ao criar requisição de reativação: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.authToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("falha de rede ao reativar host: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("backend retornou HTTP %d ao reativar host", resp.StatusCode)
+	}
+	return nil
+}
+
+// DisconnectHost encerra a conexão ativa de um host online.
+func (s *AdminService) DisconnectHost(hostID string) error {
+	if s.authToken == "" {
+		return fmt.Errorf("BIP_AUTH_TOKEN não configurado")
+	}
+	req, err := http.NewRequest(http.MethodPost, s.baseURL+"/hosts/"+url.PathEscape(hostID)+"/disconnect", nil)
+	if err != nil {
+		return fmt.Errorf("falha ao criar requisição de desconexão: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.authToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("falha de rede ao desconectar host: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("backend retornou HTTP %d ao desconectar host", resp.StatusCode)
+	}
+	return nil
+}
+
 // GetICEServers obtém credenciais TURN efêmeras e servidores STUN em /ice-servers.
 func (s *AdminService) GetICEServers() ([]ICEServerDTO, error) {
 	var payload struct {
@@ -223,6 +276,29 @@ func (s *AdminService) GetICEServers() ([]ICEServerDTO, error) {
 		return nil, err
 	}
 	return payload.ICEServers, nil
+}
+
+// UpdateInfo representa o resultado de verificação de atualização.
+type UpdateInfo struct {
+	Versao  string `json:"versao"`
+	Tamanho int64  `json:"tamanho"`
+}
+
+// VerificarUpdateAdmin verifica se há atualização disponível para o painel administrativo,
+// consultando o manifesto exposto por BIP_ADMIN_MANIFEST_URL (padrão:
+// https://bip-connect.onrender.com/manifest/admin.json).
+func (s *AdminService) VerificarUpdateAdmin() (*UpdateInfo, error) {
+	info, err := s.updateClient.VerificarAtualizacao()
+	if err != nil {
+		return nil, err
+	}
+	if info == nil {
+		return nil, nil
+	}
+	return &UpdateInfo{
+		Versao:  info.Version,
+		Tamanho: info.Size,
+	}, nil
 }
 
 // GetSignalingURL solicita um ticket temporário e monta a URL WebSocket do controller para um host.

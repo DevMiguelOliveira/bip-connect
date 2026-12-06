@@ -9,7 +9,7 @@ O cliente Go (`pkg/update/update.go`) consulta:
 - `GET /manifest/admin.json` — manifesto do painel admin
 - `GET /downloads/<arquivo>.exe` — download do binário (verificado por SHA-256 no manifesto)
 
-Os arquivos de manifesto já existem em `installer/manifests/` (host.json e admin.json) e apontam para `https://updates.bipconnect.com/downloads/...`. O servidor deve ser publicado nesse domínio (ou a URL ajustada via variável de ambiente `BIP_HOST_MANIFEST_URL` / `adminManifestURL`).
+Os arquivos de manifesto já existem em `installer/manifests/` (host.json e admin.json) e apontam para `https://bip-connect.onrender.com/downloads/...`. O servidor deve ser publicado nesse domínio (ou a URL ajustada via variável de ambiente `BIP_HOST_MANIFEST_URL` / `adminManifestURL`).
 
 ## Executar localmente
 
@@ -36,6 +36,6 @@ node server.js
 
 ## Deploy
 
-Pode rodar em qualquer VPS com Node.js (systemd, PM2, Docker) ou em Termux. Depois de deployar, apontar `updates.bipconnect.com` para o servidor e garantir que os binários `.exe` estejam na pasta de downloads com os hashes SHA-256 corretos nos manifestos.
+Pode rodar em qualquer VPS com Node.js (systemd, PM2, Docker) ou em Termux. Depois de deployar, apontar `https://bip-connect.onrender.com/` para o servidor e garantir que os binários `.exe` estejam na pasta de downloads com os hashes SHA-256 corretos nos manifestos.
 
 Relacionado: [[fase-2-pendente-producao]]

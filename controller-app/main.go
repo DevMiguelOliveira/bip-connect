@@ -13,9 +13,9 @@ import (
 var assets embed.FS
 
 const (
-	adminAppVersion   = "1.0.0"
-	adminAppChannel   = "stable"
-	adminManifestURL  = "https://updates.bipconnect.com/manifest/admin.json"
+	adminAppVersion     = "1.0.0"
+	adminAppChannel     = "stable"
+	adminManifestURL    = "https://bip-connect.onrender.com/manifest/admin.json"
 	updateCheckInterval = 6 * time.Hour
 )
 
@@ -58,12 +58,9 @@ func main() {
 
 		ticker := time.NewTicker(updateCheckInterval)
 		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				if err := verificarEAplicarUpdateAdmin(adminUpdateClient); err != nil {
-					log.Printf("falha na verificação periódica de atualização do admin: %v", err)
-				}
+		for range ticker.C {
+			if err := verificarEAplicarUpdateAdmin(adminUpdateClient); err != nil {
+				log.Printf("falha na verificação periódica de atualização do admin: %v", err)
 			}
 		}
 	}()

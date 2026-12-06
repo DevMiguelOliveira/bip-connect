@@ -61,11 +61,13 @@ describe("Login", () => {
     fireEvent.submit(screen.getByRole("button", { name: /entrar/i }));
 
     await vi.waitFor(() => {
-      expect(onAuthenticated).toHaveBeenCalledWith("Admin", "admin", "admin", [
-        "visual",
-        "controle",
-        "arquivos",
-      ]);
+      expect(onAuthenticated).toHaveBeenCalledWith(
+        "Admin",
+        "admin",
+        "admin",
+        ["visual", "controle", "arquivos"],
+        "abc123"
+      );
     });
   });
 

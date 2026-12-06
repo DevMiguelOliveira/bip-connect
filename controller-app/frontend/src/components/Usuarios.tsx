@@ -197,14 +197,13 @@ export default function Usuarios() {
                             setPermissoesControle((u.permissoes ?? []).includes("controle"));
                             setPermissoesArquivos((u.permissoes ?? []).includes("arquivos"));
                           }}
-                          disabled={!podeRemover(u.login)}
                         >
                           Permissões
                         </button>
                         <button
                           className="button button--secondary button--compact"
                           onClick={() => handleAtivarDesativar(u.login, !u.ativo)}
-                          disabled={!podeRemover(u.login) && u.ativo}
+                          disabled={u.role === "admin" && u.ativo}
                         >
                           {u.ativo ? "Desativar" : "Ativar"}
                         </button>

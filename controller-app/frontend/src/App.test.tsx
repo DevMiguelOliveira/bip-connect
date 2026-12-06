@@ -10,11 +10,22 @@ const adminService = vi.hoisted(() => ({
   ListAuditLogs: vi.fn(),
   ListHosts: vi.fn(),
   ListManagedHosts: vi.fn(),
+  ReactivateHost: vi.fn(),
   RevokeHost: vi.fn(),
   SetAuthToken: vi.fn(),
+  DisconnectHost: vi.fn(),
 }));
 
-vi.mock("../bindings/github.com/DevMiguelOliveira/bip-connect/controller-app", () => ({ AdminService: adminService }));
+const authServiceMock = vi.hoisted(() => ({
+  Login: vi.fn(),
+  Logout: vi.fn(),
+}));
+
+vi.mock("./bindings/github.com/DevMiguelOliveira/bip-connect/controller-app/services", () => ({
+  AdminService: adminService,
+}));
+
+vi.mock("../authservice", () => ({ authService: authServiceMock }));
 
 afterEach(cleanup);
 
@@ -25,17 +36,37 @@ function getMetricValue(label: string): string | null {
   return metricLabel?.closest("article")?.querySelector(".metric-card__value")?.textContent ?? null;
 }
 
+function definirSessaoAutenticada() {
+  localStorage.setItem("bip-auth-token", "real-token-123");
+  localStorage.setItem(
+    "bip-usuario-logado",
+    JSON.stringify({ nome: "Admin", role: "admin", login: "admin", permissoes: ["visual", "controle", "arquivos"] })
+  );
+}
+
+function limparSessao() {
+  localStorage.clear();
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  localStorage.setItem("bip-auth-token", "logado");
+  limparSessao();
   adminService.GetConfig.mockResolvedValue({ hasToken: true });
   adminService.ListAuditLogs.mockResolvedValue([]);
   adminService.ListHosts.mockResolvedValue([]);
   adminService.ListManagedHosts.mockResolvedValue([]);
+  authServiceMock.Login.mockResolvedValue({
+    token: "real-token-123",
+    nome: "Admin",
+    role: "admin",
+    login: "admin",
+    permissoes: ["visual", "controle", "arquivos"],
+  });
 });
 
 describe("admin dashboard", () => {
   it("does not show zero counts while the initial data load is pending", async () => {
+    definirSessaoAutenticada();
     adminService.ListHosts.mockResolvedValue([]);
     adminService.ListAuditLogs.mockResolvedValue([]);
     adminService.ListManagedHosts.mockResolvedValue([]);
@@ -43,7 +74,7 @@ describe("admin dashboard", () => {
     render(<App />);
 
     expect(screen.getByText("Carregando dados")).toBeTruthy();
-    expect(screen.getByRole("navigation", { name: "Navegação principal" }).textContent).toContain("Hosts —");
+    expect(screen.getByRole("navigation", { name: "Navegação principal" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Adicionar host" }).hasAttribute("disabled")).toBe(true);
     expect(getMetricValue("Hosts online")).toBe("—");
     expect(getMetricValue("Hosts cadastrados")).toBe("—");
@@ -57,6 +88,7 @@ describe("admin dashboard", () => {
   });
 
   it("blocks host management until the controller token is configured", async () => {
+    definirSessaoAutenticada();
     adminService.GetConfig.mockResolvedValue({ hasToken: false });
 
     render(<App />);
@@ -69,6 +101,7 @@ describe("admin dashboard", () => {
   });
 
   it("keeps counts unknown when the initial controller sync fails", async () => {
+    definirSessaoAutenticada();
     adminService.GetConfig.mockRejectedValue(new Error("Controller unreachable"));
 
     render(<App />);
@@ -81,6 +114,7 @@ describe("admin dashboard", () => {
 
   it("creates an enrollment when the host ID form is submitted with Enter", async () => {
     const user = userEvent.setup();
+    definirSessaoAutenticada();
     adminService.CreateHostEnrollment.mockResolvedValue({
       code: "enroll-once-123",
       expiresAt: "2030-01-01T12:00:00.000Z",

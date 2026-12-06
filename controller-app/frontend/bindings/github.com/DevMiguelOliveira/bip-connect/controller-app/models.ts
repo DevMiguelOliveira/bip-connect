@@ -85,6 +85,14 @@ export interface NovoUsuarioDTO {
 }
 
 /**
+ * UpdateInfo representa o resultado de verificação de atualização.
+ */
+export interface UpdateInfo {
+    "versao": string;
+    "tamanho": number;
+}
+
+/**
  * UsuarioDTO representa um usuário para exposição ao frontend (sem senha).
  */
 export interface UsuarioDTO {

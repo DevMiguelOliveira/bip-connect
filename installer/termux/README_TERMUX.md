@@ -147,7 +147,7 @@ node server.js
 
 ## Passo 5: Configurar Servidor de Atualizações
 
-O auto-update do Bip Connect consulta um manifesto JSON em `https://updates.bipconnect.com/manifest/host.json` e `admin.json`.
+O auto-update do Bip Connect consulta um manifesto JSON em `https://bip-connect.onrender.com/manifest/host.json` e `admin.json`.
 
 Crie um servidor HTTP simples para servir esses arquivos:
 

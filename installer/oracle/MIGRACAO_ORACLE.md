@@ -9,7 +9,7 @@ Este guia explica como migrar o servidor do Redmi Note 11 (Termux) para o Oracle
 | Componente | Termux (temporário) | Oracle Cloud (produção) |
 |------------|---------------------|-------------------------|
 | Signal Worker | `ws://192.168.x.x:8080/ws` | `wss://signal.bipconnect.com/ws` |
-| Atualizações | `http://192.168.x.x:3000/` | `https://updates.bipconnect.com/` |
+| Atualizações | `http://192.168.x.x:3000/` | `https://bip-connect.onrender.com/` |
 | TURN Server | opcional / coturn local | serviço dedicado ou credenciais Cloudflare |
 | Domínio | IP local | `bipconnect.com` (comprado) |
 | SSL | nenhum (desenvolvimento) | Let's Encrypt / Oracle Certificate Manager |
@@ -174,8 +174,8 @@ sudo systemctl start bip-signal
 cp installer/manifests/host.json /opt/bip-connect/updates/manifests/
 cp installer/manifests/admin.json /opt/bip-connect/updates/manifests/
 
-# Editar os manifestos para apontar para o domínio Oracle
-# url: https://updates.bipconnect.com/downloads/bip-host-1.0.1.exe
+# Editar os manifestos para apontar para o domínio de atualizações
+# url: https://bip-connect.onrender.com/downloads/bip-host-1.0.1.exe
 
 # Criar serviço systemd
 sudo tee /etc/systemd/system/bip-updates.service << 'EOF'
@@ -207,7 +207,7 @@ sudo systemctl start bip-updates
 
 ```bash
 # Obter certificado SSL gratuito via Let's Encrypt
-sudo certbot --nginx -d signal.bipconnect.com -d updates.bipconnect.com
+sudo certbot --nginx -d signal.bipconnect.com -d bip-connect.onrender.com
 
 # Configurar proxy reverso para o Signal Worker
 sudo tee /etc/nginx/sites-available/bip-signal << 'EOF'
@@ -249,7 +249,7 @@ No Windows (máquinas dos técnicos), defina as variáveis antes de executar o h
 ```powershell
 # No PowerShell
 $env:BIP_SIGNALING_URL="wss://signal.bipconnect.com/ws"
-$env:BIP_HOST_MANIFEST_URL="https://updates.bipconnect.com/manifest/host.json"
+$env:BIP_HOST_MANIFEST_URL="https://bip-connect.onrender.com/manifest/host.json"
 .\bip-host.exe
 ```
 

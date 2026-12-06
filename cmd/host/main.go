@@ -44,7 +44,7 @@ const (
 
 var (
 	defaultSignalingURL = getEnv("BIP_SIGNALING_URL", "wss://bip-connect-signal.bipconnect.workers.dev/ws")
-	defaultManifestURL  = getEnv("BIP_HOST_MANIFEST_URL", "https://updates.bipconnect.com/manifest/host.json")
+	defaultManifestURL  = getEnv("BIP_HOST_MANIFEST_URL", "https://bip-connect.onrender.com/manifest/host.json")
 )
 
 // getEnv lê uma variável de ambiente e retorna o valor padrão caso não esteja definida.
@@ -689,10 +689,58 @@ func main() {
 		defaultHostname = "windows-host"
 	}
 
+	// Carrega nome e senha salvos pelo instalador (config.ini ao lado do .exe)
+	cfgHostname, cfgSenha := loadLocalConfig()
+	if cfgHostname != "" {
+		defaultHostname = cfgHostname
+	}
+
 	hostIDFlag := flag.String("id", "", "ID esperado do host; em novos cadastros, deve corresponder ao código de inscrição")
 	signalingURL := flag.String("signal", defaultSignalingURL, "URL WebSocket do servidor de sinalização")
 	reEnrollFlag := flag.Bool("re-enroll", false, "reinscrever o host usando BIP_ENROLLMENT_CODE")
+	provisionFlag := flag.Bool("provision", false, "provisionar o host na primeira instalação (lê BIP_PROVISION_NAME/PASSWORD/CODE do ambiente)")
 	flag.Parse()
+
+	if *provisionFlag {
+		name := strings.TrimSpace(os.Getenv("BIP_PROVISION_NAME"))
+		senha := os.Getenv("BIP_PROVISION_PASSWORD")
+		codigo := strings.TrimSpace(os.Getenv("BIP_PROVISION_CODE"))
+
+		if name == "" {
+			slog.Error("variável BIP_PROVISION_NAME é obrigatória para provisionamento")
+			os.Exit(1)
+		}
+		if senha == "" {
+			slog.Error("variável BIP_PROVISION_PASSWORD é obrigatória para provisionamento")
+			os.Exit(1)
+		}
+		if codigo == "" {
+			slog.Error("variável BIP_PROVISION_CODE é obrigatória para provisionamento")
+			os.Exit(1)
+		}
+
+		ctx := context.Background()
+		identity, err := registerHost(ctx, *signalingURL, codigo, name, *hostIDFlag)
+		if err != nil {
+			slog.Error("falha ao registrar o host durante o provisionamento", "erro", err)
+			os.Exit(1)
+		}
+
+		senhaHash, err := hostidentity.HashSenha(senha)
+		if err != nil {
+			slog.Error("falha ao gerar hash da senha", "erro", err)
+			os.Exit(1)
+		}
+		identity.SenhaHash = senhaHash
+
+		if err := hostidentity.Save(identity); err != nil {
+			slog.Error("falha ao salvar identidade protegida do host", "erro", err)
+			os.Exit(1)
+		}
+
+		slog.Info("host provisionado com sucesso", "id", identity.HostID, "hostname", name)
+		os.Exit(0)
+	}
 
 	var hostID string
 	var authToken string
@@ -734,6 +782,9 @@ func main() {
 		authToken = identity.Token
 	} else {
 		authToken = strings.TrimSpace(os.Getenv("BIP_AUTH_TOKEN"))
+		if authToken == "" && cfgSenha != "" {
+			authToken = cfgSenha
+		}
 		if authToken == "" {
 			slog.Error("identidade do host ausente; configure BIP_ENROLLMENT_CODE para o primeiro cadastro")
 			os.Exit(1)
@@ -800,4 +851,30 @@ func verificarEAplicarUpdate(u *update.Client) error {
 		return err
 	}
 	return nil
+}
+
+// loadLocalConfig lê o arquivo config.ini ao lado do executável e retorna nome e senha.
+func loadLocalConfig() (hostname, senha string) {
+	exePath, err := os.Executable()
+	if err != nil {
+		return "", ""
+	}
+	dir := filepath.Dir(exePath)
+	configPath := filepath.Join(dir, "config.ini")
+
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return "", ""
+	}
+
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Nome=") {
+			hostname = strings.TrimPrefix(line, "Nome=")
+		}
+		if strings.HasPrefix(line, "Senha=") {
+			senha = strings.TrimPrefix(line, "Senha=")
+		}
+	}
+	return hostname, senha
 }

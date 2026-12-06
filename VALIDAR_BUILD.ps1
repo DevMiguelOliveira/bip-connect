@@ -149,7 +149,7 @@ if ($temNode) {
 if ($temNode) {
     Test-ComandoComSaida "Instalar Wails CLI" { go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0 }
     Push-Location "$raiz\controller-app"
-    Test-ComandoComSaida "Build do Wails (controller-app)" { wails3 build -nocolour }
+    Test-ComandoComSaida "Build do Wails (controller-app)" { wails3 build -nocolour -ldflags "-H=windowsgui" }
     Pop-Location
     Write-Host ""
 }

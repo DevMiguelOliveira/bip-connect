@@ -8,7 +8,7 @@ Guia operacional único para colocar o Bip Connect em produção. Substitui e co
 | --- | --- |
 | Desenvolvimento / homologação | Máquina do desenvolvedor, Signal Worker local (Termux), variáveis apontando para `localhost` |
 | Produção temporária | Redmi Note 11 com Termux (servidor Termux já configurado) |
-| Produção definitiva | Oracle Cloud Free Tier (instância Ubuntu), Signal Worker em Cloudflare Workers, servidor de update em `updates.bipconnect.com` |
+| Produção definitiva | Oracle Cloud Free Tier (instância Ubuntu), Signal Worker em Cloudflare Workers, servidor de update em `https://bip-connect.onrender.com/` |
 
 ---
 
@@ -83,22 +83,22 @@ O cliente de update (`pkg/update`) consulta:
 
 Servidor pronto: `cloud/update-server/server.js` (Node.js). Pode rodar em qualquer VPS com Node (systemd, PM2, Docker) ou em Termux.
 
-### 4.1 Publicar em `updates.bipconnect.com`
+### 4.1 Publicar em `https://bip-connect.onrender.com/`
 
-1. Aponte o DNS `updates.bipconnect.com` para o servidor onde `server.js` roda (porta 80/443, de preferência atrás de Nginx com SSL via Let's Encrypt).
+1. Aponte o DNS para o servidor onde `server.js` roda (porta 80/443, de preferência atrás de Nginx com SSL via Let's Encrypt).
 2. Coloque os binários `.exe` compilados na pasta de downloads (`UPDATE_DOWNLOAD_DIR`).
 3. Atualize `installer/manifests/host.json` e `admin.json` com:
    - `latest.version` (ex.: `1.0.1`)
-   - `latest.url` (ex.: `https://updates.bipconnect.com/downloads/bip-host-1.0.1.exe`)
+   - `latest.url` (ex.: `https://bip-connect.onrender.com/downloads/bip-host-1.0.1.exe`)
    - `latest.sha256` (hash real do binário)
    - `latest.size` (tamanho em bytes)
    - `latest.changelog` e `latest.mandatory`
-4. Teste: `curl https://updates.bipconnect.com/manifest/host.json` deve retornar o manifesto JSON válido.
+4. Teste: `curl https://bip-connect.onrender.com/manifest/host.json` deve retornar o manifesto JSON válido.
 
 ### 4.2 Variáveis de ambiente dos clientes
 
-- Host: `BIP_HOST_MANIFEST_URL=https://updates.bipconnect.com/manifest/host.json`
-- Admin: `BIP_ADMIN_MANIFEST_URL=https://updates.bipconnect.com/manifest/admin.json`
+- Host: `BIP_HOST_MANIFEST_URL=https://bip-connect.onrender.com/manifest/host.json`
+- Admin: `BIP_ADMIN_MANIFEST_URL=https://bip-connect.onrender.com/manifest/admin.json`
 
 O cliente já verifica integridade SHA-256 antes de aplicar a atualização e reinicia automaticamente após aplicar.
 
@@ -218,7 +218,7 @@ Na tabela de hosts do painel administrativo, use **Revogar**. O Worker fecha as 
 
 - [ ] `.VALIDAR_BUILD.ps1` passa sem erros
 - [ ] Signal Worker deployado na Cloudflare com secrets configurados
-- [ ] Servidor de atualizações publicado em `updates.bipconnect.com` com manifestos e binários
+- [ ] Servidor de atualizações publicado em `https://bip-connect.onrender.com/` com manifestos e binários
 - [ ] Instaladores NSIS compilados e testados em máquina limpa
 - [ ] Code signing configurado (ou plano definido: SignPath / Store / certificado próprio)
 - [ ] Variáveis de ambiente documentadas para clientes (host e admin)

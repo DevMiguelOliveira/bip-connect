@@ -12,6 +12,10 @@ Unicode true
 !define APP_PUBLISHER "Bip Connect"
 !define INSTALLER_NAME "BipConnect-Host-Setup.exe"
 
+Name "${APP_NAME}"
+!define MUI_WINDOW_TITLE "${APP_NAME}"
+BrandingText "Bip Connect v${APP_VERSION}"
+
 RequestExecutionLevel admin
 
 !define MUI_ABORTWARNING
@@ -29,7 +33,7 @@ Page custom ConfigPageCreate ConfigPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 
-!insertmacro MUI_LANGUAGE "Portuguese"
+!insertmacro MUI_LANGUAGE "PortugueseBR"
 
 Var /GLOBAL CONFIG_HOSTNAME
 Var /GLOBAL CONFIG_SENHA
@@ -37,6 +41,7 @@ Var /GLOBAL CONFIG_CODIGO
 
 Var /GLOBAL HWND_HOSTNAME
 Var /GLOBAL HWND_SENHA
+Var /GLOBAL HWND_CONFIRMA
 Var /GLOBAL HWND_CODIGO
 
 Function ConfigPageCreate
@@ -47,22 +52,28 @@ Function ConfigPageCreate
     Abort
   ${EndIf}
 
-  ${NSD_CreateLabel} 10 10 380 25 "Configuração inicial do Bip Connect Host"
-  Pop $0
+  ; Cabeçalho da página customizada (MUI2 header)
+  !insertmacro MUI_HEADER_TEXT "Configuração da máquina" "Defina o nome, a senha de acesso e o código gerado no Bip Connect Admin."
 
-  ${NSD_CreateLabel} 10 40 260 15 "Nome da máquina:"
+  ; Grid de campos em dialog units (u) com largura proporcional (100%)
+  ${NSD_CreateLabel} 0 4u 100% 10u "Nome da máquina:"
   Pop $0
-  ${NSD_CreateText} 10 55 260 25 ""
+  ${NSD_CreateText} 0 15u 100% 13u ""
   Pop $HWND_HOSTNAME
 
-  ${NSD_CreateLabel} 10 90 260 15 "Senha de acesso:"
+  ${NSD_CreateLabel} 0 34u 100% 10u "Senha de acesso:"
   Pop $0
-  ${NSD_CreatePassword} 10 105 260 25 ""
+  ${NSD_CreatePassword} 0 45u 100% 13u ""
   Pop $HWND_SENHA
 
-  ${NSD_CreateLabel} 10 140 260 15 "Código de enrolamento:"
+  ${NSD_CreateLabel} 0 64u 100% 10u "Confirmar senha:"
   Pop $0
-  ${NSD_CreateText} 10 155 260 25 ""
+  ${NSD_CreatePassword} 0 75u 100% 13u ""
+  Pop $HWND_CONFIRMA
+
+  ${NSD_CreateLabel} 0 94u 100% 10u "Código de integração (gerado no Bip Connect Admin):"
+  Pop $0
+  ${NSD_CreateText} 0 105u 100% 13u ""
   Pop $HWND_CODIGO
 
   ; Pré-preencher nome da máquina com %COMPUTERNAME%
@@ -75,6 +86,7 @@ FunctionEnd
 Function ConfigPageLeave
   ${NSD_GetText} $HWND_HOSTNAME $CONFIG_HOSTNAME
   ${NSD_GetText} $HWND_SENHA $CONFIG_SENHA
+  ${NSD_GetText} $HWND_CONFIRMA $0
   ${NSD_GetText} $HWND_CODIGO $CONFIG_CODIGO
 
   ${If} $CONFIG_HOSTNAME == ""
@@ -87,8 +99,21 @@ Function ConfigPageLeave
     Abort
   ${EndIf}
 
+  ${If} $CONFIG_SENHA != $0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "A confirmação de senha não confere."
+    Abort
+  ${EndIf}
+
+  ${If} $CONFIG_SENHA != ""
+    StrLen $0 $CONFIG_SENHA
+    ${If} $0 < 6
+      MessageBox MB_OK|MB_ICONEXCLAMATION "A senha deve ter pelo menos 6 caracteres."
+      Abort
+    ${EndIf}
+  ${EndIf}
+
   ${If} $CONFIG_CODIGO == ""
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Informe o código de enrolamento."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Informe o código de integração."
     Abort
   ${EndIf}
 FunctionEnd
@@ -100,9 +125,17 @@ Section "MainSection" SEC01
   ; Copia o executável principal (build do bip-host.exe deve ser feito antes do makensis)
   File "..\..\bip-host.exe"
 
-  ; Provisionamento seguro: passa nome, senha e código via argumentos de linha de comando,
-  ; sem gravar senha em texto puro em disco.
-  ExecWait '"$INSTDIR\bip-host.exe" --provision --hostname "$CONFIG_HOSTNAME" --senha "$CONFIG_SENHA" --codigo "$CONFIG_CODIGO"'
+  ; Provisionamento seguro: passa nome, senha e código via variáveis de ambiente
+  ; temporárias do processo (System::Call Kernel32::SetEnvironmentVariable),
+  ; NUNCA por argumentos de linha de comando (expõe a senha na tabela de processos).
+  ; Limpa as variáveis imediatamente após a execução.
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_NAME", t "$CONFIG_HOSTNAME")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_PASSWORD", t "$CONFIG_SENHA")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_CODE", t "$CONFIG_CODIGO")'
+  ExecWait '"$INSTDIR\bip-host.exe" --provision'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_NAME", t "")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_PASSWORD", t "")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_CODE", t "")'
 
   ; Criar atalho no menu iniciar com ícone oficial
   CreateShortCut "$SMPROGRAMS\Bip Connect Host.lnk" "$INSTDIR\${APP_FILE}" "" "" 0
@@ -137,7 +170,3 @@ Section "Uninstall"
   ; Remover diretório se vazio
   RMDir "$INSTDIR"
 SectionEnd
-
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT SEC01 "Instala o agente de suporte remoto Bip Connect Host"
-!insertmacro MUI_FUNCTION_DESCRIPTION_END
