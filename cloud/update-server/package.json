@@ -1,0 +1,10 @@
+{
+  "name": "bip-connect-update-server",
+  "private": true,
+  "type": "module",
+  "description": "Servidor de manifestos e binários para auto-update do Bip Connect",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}

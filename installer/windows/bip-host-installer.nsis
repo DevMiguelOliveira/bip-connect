@@ -1,83 +1,29 @@
-; Bip Connect Host - Instalador Windows (NSIS)
+﻿; Bip Connect Host - Instalador Windows (NSIS)
 ; Compilar com: makensis bip-host-installer.nsis
+!include "MUI2.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
+
+Unicode true
 
 !define APP_NAME "Bip Connect Host"
 !define APP_FILE "bip-host.exe"
 !define APP_VERSION "1.0.0"
 !define APP_PUBLISHER "Bip Connect"
 !define INSTALLER_NAME "BipConnect-Host-Setup.exe"
-!define APP_ICON "${APP_FILE}"
-!define INSTALL_DIR "$PROGRAMFILES64\Bip Connect\Host"
-!define REG_KEY "HKLM\Software\Bip Connect\Host"
-!define UNINSTALL_KEY "HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectHost"
+
+Name "${APP_NAME}"
+!define MUI_WINDOW_TITLE "${APP_NAME}"
+BrandingText "Bip Connect v${APP_VERSION}"
 
 RequestExecutionLevel admin
 
-InstallDir "$PROGRAMFILES64\Bip Connect\Host"
-
-ShowInstDetails show
-ShowUnInstDetails show
-
-Section "MainSection" SEC01
-  SetOutPath "$INSTALL_DIR"
-  File "${APP_FILE}"
-
-  ; Criar atalho no menu iniciar com ícone oficial
-  CreateShortCut "$SMPROGRAMS\Bip Connect Host.lnk" "$INSTALL_DIR\${APP_FILE}" "" "$INSTALL_DIR\${APP_ICON}" 0
-
-  ; Registrar no registro do Windows
-  WriteRegStr ${REG_KEY} "InstallDir" "$INSTALL_DIR"
-  WriteRegStr ${REG_KEY} "Version" "${APP_VERSION}"
-  WriteRegStr ${REG_KEY} "Executable" "${APP_FILE}"
-
-  ; Configurar desinstalador
-  WriteUninstaller "$INSTALL_DIR\uninstall.exe"
-  WriteRegStr ${UNINSTALL_KEY} "DisplayName" "Bip Connect Host"
-  WriteRegStr ${UNINSTALL_KEY} "UninstallString" "$INSTALL_DIR\uninstall.exe"
-  WriteRegStr ${UNINSTALL_KEY} "DisplayIcon" "$INSTALL_DIR\${APP_ICON}"
-  WriteRegStr ${UNINSTALL_KEY} "Publisher" "${APP_PUBLISHER}"
-  WriteRegStr ${UNINSTALL_KEY} "Version" "${APP_VERSION}"
-
-  ; Adicionar ao firewall do Windows (permitir conexões de saída)
-  ExecWait 'netsh advfirewall firewall add rule name="Bip Connect Host" dir=out program="$INSTALL_DIR\${APP_FILE}" action=allow enable=yes' "$INSTALL_DIR"
-
-SectionEnd
-
-Section "Uninstall"
-  ; Remover regra do firewall
-  ExecWait 'netsh advfirewall firewall delete rule name="Bip Connect Host"' "$INSTALL_DIR"
-
-  ; Remover arquivos
-  Delete "$INSTALL_DIR\${APP_FILE}"
-  Delete "$INSTALL_DIR\uninstall.exe"
-
-  ; Remover atalho
-  Delete "$SMPROGRAMS\Bip Connect Host.lnk"
-
-  ; Remover registro
-  DeleteRegKey ${REG_KEY}
-  DeleteRegKey ${UNINSTALL_KEY}
-
-  ; Remover diretório se vazio
-  RMDir "$INSTALL_DIR"
-SectionEnd
-
-Function .onInit
-  ; Verificar se já está instalado
-  ReadRegStr $R0 ${REG_KEY} "InstallDir"
-  ${If} $R0 != ""
-    MessageBox MB_OKCANCEL "O Bip Connect Host já está instalado em `$R0`. Deseja reinstalar?" IDOK next IDCANCEL abort
-    next:
-    SetOutPath $R0
-    File "${APP_FILE}"
-  ${EndIf}
-FunctionEnd
-
-Function abort
-  Abort
-FunctionEnd
+!define MUI_ABORTWARNING
+!define MUI_ICON "..\..\icone Bip Connect.ico"
+!define MUI_UNICON "..\..\icone Bip Connect.ico"
 
 !insertmacro MUI_PAGE_WELCOME
+Page custom ConfigPageCreate ConfigPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -87,13 +33,140 @@ FunctionEnd
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 
-!define MUI_ABORTWARNING
-!define MUI_NAME "${APP_NAME}"
-!insertmacro MUI_VERSION "${APP_VERSION}"
-!insertmacro MUI_PUBLISHER "${APP_PUBLISHER}"
+!insertmacro MUI_LANGUAGE "PortugueseBR"
 
-LangString welcome_text ${LANG_PORTUGUESE} "Bem-vindo ao assistente de instalação do Bip Connect Host.\n\nEste instalador irá instalar o agente de suporte remoto Bip Connect Host neste computador."
-!insertmacro MUI_TEXT WELCOME_PAGE_TEXT welcome_text
+Var /GLOBAL CONFIG_HOSTNAME
+Var /GLOBAL CONFIG_SENHA
+Var /GLOBAL CONFIG_CODIGO
 
-LangString finish_text ${LANG_PORTUGUESE} "O Bip Connect Host foi instalado com sucesso.\n\nO agente estará disponível para conexões remotas de suporte."
-!insertmacro MUI_TEXT FINISH_PAGE_TEXT finish_text
+Var /GLOBAL HWND_HOSTNAME
+Var /GLOBAL HWND_SENHA
+Var /GLOBAL HWND_CONFIRMA
+Var /GLOBAL HWND_CODIGO
+
+Function ConfigPageCreate
+  nsDialogs::Create 1018
+  Pop $0
+
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ; Cabeçalho da página customizada (MUI2 header)
+  !insertmacro MUI_HEADER_TEXT "Configuração da máquina" "Defina o nome, a senha de acesso e o código gerado no Bip Connect Admin."
+
+  ; Grid de campos em dialog units (u) com largura proporcional (100%)
+  ${NSD_CreateLabel} 0 4u 100% 10u "Nome da máquina:"
+  Pop $0
+  ${NSD_CreateText} 0 15u 100% 13u ""
+  Pop $HWND_HOSTNAME
+
+  ${NSD_CreateLabel} 0 34u 100% 10u "Senha de acesso:"
+  Pop $0
+  ${NSD_CreatePassword} 0 45u 100% 13u ""
+  Pop $HWND_SENHA
+
+  ${NSD_CreateLabel} 0 64u 100% 10u "Confirmar senha:"
+  Pop $0
+  ${NSD_CreatePassword} 0 75u 100% 13u ""
+  Pop $HWND_CONFIRMA
+
+  ${NSD_CreateLabel} 0 94u 100% 10u "Código de integração (gerado no Bip Connect Admin):"
+  Pop $0
+  ${NSD_CreateText} 0 105u 100% 13u ""
+  Pop $HWND_CODIGO
+
+  ; Pré-preencher nome da máquina com %COMPUTERNAME%
+  ReadEnvStr $0 "COMPUTERNAME"
+  ${NSD_SetText} $HWND_HOSTNAME $0
+
+  nsDialogs::Show
+FunctionEnd
+
+Function ConfigPageLeave
+  ${NSD_GetText} $HWND_HOSTNAME $CONFIG_HOSTNAME
+  ${NSD_GetText} $HWND_SENHA $CONFIG_SENHA
+  ${NSD_GetText} $HWND_CONFIRMA $0
+  ${NSD_GetText} $HWND_CODIGO $CONFIG_CODIGO
+
+  ${If} $CONFIG_HOSTNAME == ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Informe o nome da máquina."
+    Abort
+  ${EndIf}
+
+  ${If} $CONFIG_SENHA == ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Informe a senha de acesso."
+    Abort
+  ${EndIf}
+
+  ${If} $CONFIG_SENHA != $0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "A confirmação de senha não confere."
+    Abort
+  ${EndIf}
+
+  ${If} $CONFIG_SENHA != ""
+    StrLen $0 $CONFIG_SENHA
+    ${If} $0 < 6
+      MessageBox MB_OK|MB_ICONEXCLAMATION "A senha deve ter pelo menos 6 caracteres."
+      Abort
+    ${EndIf}
+  ${EndIf}
+
+  ${If} $CONFIG_CODIGO == ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Informe o código de integração."
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Section "MainSection" SEC01
+
+  SetOutPath "$INSTDIR"
+
+  ; Copia o executável principal (build do bip-host.exe deve ser feito antes do makensis)
+  File "..\..\bip-host.exe"
+
+  ; Provisionamento seguro: passa nome, senha e código via variáveis de ambiente
+  ; temporárias do processo (System::Call Kernel32::SetEnvironmentVariable),
+  ; NUNCA por argumentos de linha de comando (expõe a senha na tabela de processos).
+  ; Limpa as variáveis imediatamente após a execução.
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_NAME", t "$CONFIG_HOSTNAME")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_PASSWORD", t "$CONFIG_SENHA")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_CODE", t "$CONFIG_CODIGO")'
+  ExecWait '"$INSTDIR\bip-host.exe" --provision'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_NAME", t "")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_PASSWORD", t "")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "BIP_PROVISION_CODE", t "")'
+
+  ; Criar atalho no menu iniciar com ícone oficial
+  CreateShortCut "$SMPROGRAMS\Bip Connect Host.lnk" "$INSTDIR\${APP_FILE}" "" "" 0
+
+  ; Registrar no registro do Windows
+  WriteRegStr HKLM "Software\Bip Connect\Host" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "Software\Bip Connect\Host" "Version" "${APP_VERSION}"
+  WriteRegStr HKLM "Software\Bip Connect\Host" "Executable" "${APP_FILE}"
+  WriteRegStr HKLM "Software\Bip Connect\Host" "Hostname" "$CONFIG_HOSTNAME"
+
+  ; Configurar desinstalador
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectHost" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectHost" "UninstallString" "$INSTDIR\uninstall.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectHost" "Publisher" "${APP_PUBLISHER}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectHost" "Version" "${APP_VERSION}"
+
+SectionEnd
+
+Section "Uninstall"
+  ; Remover arquivos
+  Delete "$INSTDIR\${APP_FILE}"
+  Delete "$INSTDIR\uninstall.exe"
+
+  ; Remover atalho
+  Delete "$SMPROGRAMS\Bip Connect Host.lnk"
+
+  ; Remover registro
+  DeleteRegKey HKLM "Software\Bip Connect\Host"
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BipConnectHost"
+
+  ; Remover diretório se vazio
+  RMDir "$INSTDIR"
+SectionEnd

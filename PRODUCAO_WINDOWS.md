@@ -147,10 +147,10 @@ $env:BIP_AUTH_TOKEN="SEU_TOKEN_DO_CONTROLLER"
 
 1. Instalar `bip-controller-installer.exe`
 2. Executar o Bip Connect Admin
-3. Fazer login com:
-   - **Usuário:** `admin`
-   - **Senha:** `BipAdmin2026!`
-4. **Obrigatório:** Alterar a senha após o primeiro login
+3. Definir o administrador inicial via variáveis de ambiente antes da primeira execução:
+   - `BIP_ADMIN_LOGIN` (ex.: `admin`)
+   - `BIP_ADMIN_SENHA` (senha forte, escolhida pelo responsável)
+4. Caso nenhuma variável seja definida, o sistema inicia sem usuários; crie o primeiro admin na tela "Usuários".
 5. Criar usuários para os técnicos na tela "Usuários"
 
 ---

@@ -19,6 +19,13 @@ export function CreateHostEnrollment(hostID: string, hostname: string): $Cancell
 }
 
 /**
+ * DisconnectHost encerra a conexão ativa de um host online.
+ */
+export function DisconnectHost(hostID: string): $CancellablePromise<void> {
+    return $Call.ByID(2962881310, hostID);
+}
+
+/**
  * GetConfig retorna a URL base ativa e indica se BIP_AUTH_TOKEN está configurado.
  */
 export function GetConfig(): $CancellablePromise<$models.AdminConfig> {
@@ -57,6 +64,13 @@ export function ListManagedHosts(): $CancellablePromise<$models.ManagedHost[] | 
     return $Call.ByID(3905896314);
 }
 
+/**
+ * ReactivateHost reativa um host que havia sido revogado, tornando-o disponível novamente.
+ */
+export function ReactivateHost(hostID: string): $CancellablePromise<void> {
+    return $Call.ByID(3202726092, hostID);
+}
+
 export function RevokeHost(hostID: string): $CancellablePromise<void> {
     return $Call.ByID(3178071114, hostID);
 }
@@ -66,4 +80,13 @@ export function RevokeHost(hostID: string): $CancellablePromise<void> {
  */
 export function SetAuthToken(token: string): $CancellablePromise<void> {
     return $Call.ByID(337823765, token);
+}
+
+/**
+ * VerificarUpdateAdmin verifica se há atualização disponível para o painel administrativo,
+ * consultando o manifesto exposto por BIP_ADMIN_MANIFEST_URL (padrão:
+ * https://bip-connect.onrender.com/manifest/admin.json).
+ */
+export function VerificarUpdateAdmin(): $CancellablePromise<$models.UpdateInfo | null> {
+    return $Call.ByID(1673720673);
 }

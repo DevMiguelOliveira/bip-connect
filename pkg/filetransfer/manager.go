@@ -44,6 +44,7 @@ type GerenteTransferencia struct {
 	uploads   map[string]*TransferenciaUpload   // key = arquivoID
 	downloadDir string                         // diretório local para downloads do controller
 	uploadDir   string                         // diretório local para uploads do host
+	capturer    *capture.ScreenCapturer        // captador de tela para troca de monitor
 	log         *slog.Logger
 }
 
@@ -97,6 +98,13 @@ func NovoGerente(downloadDir, uploadDir string, log *slog.Logger) *GerenteTransf
 		uploadDir:   uploadDir,
 		log:         log,
 	}
+}
+
+// SetCapturer injeta o captador de tela usado para trocar o monitor capturado.
+func (g *GerenteTransferencia) SetCapturer(capturer *capture.ScreenCapturer) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.capturer = capturer
 }
 
 // novoID gera um identificador único para uma transferência.
@@ -229,9 +237,19 @@ func (g *GerenteTransferencia) handleMonitorListaRequest() ([]byte, error) {
 }
 
 // handleMonitorTrocarRequest solicita ao captador de tela para trocar o monitor ativo.
-// Isso requer que o ScreenCapturer esteja acessível; por enquanto retorna sucesso
-// e o host deve implementar a troca real via seu captador.
 func (g *GerenteTransferencia) handleMonitorTrocarRequest(req protocol.MonitorTrocarRequest) ([]byte, error) {
+	g.mu.RLock()
+	capturer := g.capturer
+	g.mu.RUnlock()
+
+	if capturer == nil {
+		return json.Marshal(protocol.MonitorTrocarResponse{
+			MonitorID: req.MonitorID,
+			Sucesso:   false,
+			Mensagem:  "captador de tela não disponível",
+		})
+	}
+
 	monitores := capture.ListarDisplays()
 	valido := false
 	for _, m := range monitores {
@@ -247,6 +265,10 @@ func (g *GerenteTransferencia) handleMonitorTrocarRequest(req protocol.MonitorTr
 			Sucesso:   false,
 			Mensagem:  "monitor não encontrado",
 		})
+	}
+
+	if err := capturer.TrocarMonitor(uint32(req.MonitorID)); err != nil {
+		slog.Warn("falha ao trocar monitor via DXGI; fallback GDI será usado", "monitor", req.MonitorID, "erro", err)
 	}
 
 	return json.Marshal(protocol.MonitorTrocarResponse{

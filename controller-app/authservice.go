@@ -3,19 +3,20 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/DevMiguelOliveira/bip-connect/controller-app/pkg/users"
 )
 
 // AuthResult é o retorno da operação de autenticação.
 type AuthResult struct {
-	Token string `json:"token"`
-	Nome  string `json:"nome"`
-	Role  string `json:"role"`
-	Login string `json:"login"`
+	Token      string   `json:"token"`
+	Nome       string   `json:"nome"`
+	Role       string   `json:"role"`
+	Login      string   `json:"login"`
+	Permissoes []string `json:"permissoes"` // ex: ["visual", "controle", "arquivos"]
 }
 
 // UsuarioDTO representa um usuário para exposição ao frontend (sem senha).
@@ -64,16 +65,20 @@ func (s *AuthService) Login(login, senha string) (AuthResult, error) {
 		return AuthResult{}, err
 	}
 
-	token := gerarToken()
+	token, err := gerarToken()
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("gerar token de sessão: %w", err)
+	}
 	s.mu.Lock()
 	s.sessoes[token] = u
 	s.mu.Unlock()
 
 	return AuthResult{
-		Token: token,
-		Nome:  u.Nome,
-		Role:  u.Role,
-		Login: u.Login,
+		Token:      token,
+		Nome:       u.Nome,
+		Role:       u.Role,
+		Login:      u.Login,
+		Permissoes: u.Permissoes,
 	}, nil
 }
 
@@ -90,6 +95,19 @@ func (s *AuthService) ValidarToken(token string) (*users.Usuario, bool) {
 	defer s.mu.RUnlock()
 	u, ok := s.sessoes[token]
 	return u, ok
+}
+
+// VerificarSenha confere se a senha informada confere com o hash armazenado do usuário.
+func (s *AuthService) VerificarSenha(login, senha string) (bool, error) {
+	g := s.gerente
+	u, err := g.Autentica(login, senha)
+	if err != nil {
+		if errors.Is(err, users.ErrSenhaInvalida) || errors.Is(err, users.ErrUsuarioNaoEncontrado) {
+			return false, nil
+		}
+		return false, err
+	}
+	return u != nil && u.Ativo, nil
 }
 
 // ListarUsuarios retorna todos os usuários para administração.
@@ -151,10 +169,11 @@ func (s *AuthService) RedefinirSenha(login, novaSenha string) error {
 }
 
 // gerarToken cria um token de sessão aleatório (256 bits).
-func gerarToken() string {
+// Falha com erro se crypto/rand estiver indisponível: nunca gera token previsível como fallback.
+func gerarToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+		return "", fmt.Errorf("crypto/rand indisponível: %w", err)
 	}
-	return hex.EncodeToString(b)
+	return hex.EncodeToString(b), nil
 }

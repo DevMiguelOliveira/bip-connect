@@ -44,7 +44,7 @@ const (
 
 var (
 	defaultSignalingURL = getEnv("BIP_SIGNALING_URL", "wss://bip-connect-signal.bipconnect.workers.dev/ws")
-	defaultManifestURL  = getEnv("BIP_HOST_MANIFEST_URL", "https://updates.bipconnect.com/manifest/host.json")
+	defaultManifestURL  = getEnv("BIP_HOST_MANIFEST_URL", "https://bip-connect.onrender.com/manifest/host.json")
 )
 
 // getEnv lê uma variável de ambiente e retorna o valor padrão caso não esteja definida.
@@ -93,6 +93,13 @@ func newHostAgent(id, hostname, signalingURL, authToken string, fileTransfer *fi
 		selectedDisplayID: 0,
 		capturer:       capture.NewScreenCapturer(0),
 	}
+}
+
+// Capturer retorna o captador de tela do host (usado para troca de monitor).
+func (a *hostAgent) Capturer() *capture.ScreenCapturer {
+	a.capturerMu.Lock()
+	defer a.capturerMu.Unlock()
+	return a.capturer
 }
 
 func defaultICEServers() []webrtc.ICEServer {
@@ -200,7 +207,7 @@ func reenrollHost(
 	if identityErr == nil {
 		if requestedHostID != "" && requestedHostID != existingIdentity.HostID {
 			return hostidentity.Identity{}, fmt.Errorf("o ID informado não corresponde à identidade registrada")
-		}
+	}
 		expectedHostID = existingIdentity.HostID
 	}
 
@@ -256,10 +263,10 @@ func (a *hostAgent) fetchICEServers(ctx context.Context) []webrtc.ICEServer {
 			URLs:       s.URLs,
 			Username:   s.Username,
 			Credential: s.Credential,
-		}
+	}
 		if s.Credential != "" {
 			srv.CredentialType = webrtc.ICECredentialTypePassword
-		}
+	}
 		servers = append(servers, srv)
 	}
 
@@ -303,19 +310,19 @@ func (a *hostAgent) run(ctx context.Context) {
 	for {
 		if ctx.Err() != nil {
 			return
-		}
+	}
 
 		connectedAt := time.Now()
 		err := a.connectAndServe(ctx)
 		if ctx.Err() != nil {
 			slog.Info("encerramento limpo do agente concluído", "id", a.id)
 			return
-		}
+	}
 
 		// Reseta o backoff caso a sessão anterior tenha se mantido estável.
 		if time.Since(connectedAt) > 15*time.Second {
 			backoff = minBackoff
-		}
+	}
 
 		jitter := time.Duration(rand.Int63n(int64(backoff/4) + 1))
 		wait := backoff + jitter
@@ -330,12 +337,12 @@ func (a *hostAgent) run(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-timer.C:
-		}
+	}
 
 		backoff *= 2
 		if backoff > maxBackoff {
 			backoff = maxBackoff
-		}
+	}
 	}
 }
 
@@ -358,7 +365,7 @@ func (a *hostAgent) connectAndServe(ctx context.Context) error {
 	if err != nil {
 		if resp != nil {
 			return errors.New(err.Error() + " (HTTP " + resp.Status + ")")
-		}
+	}
 		return err
 	}
 
@@ -390,7 +397,7 @@ func (a *hostAgent) connectAndServe(ctx context.Context) error {
 		if err != nil {
 			slog.Warn("falha ao serializar payload de sinalização", "tipo", msgType, "erro", err)
 			return
-		}
+	}
 		envelope, err := json.Marshal(protocol.MensagemSinal{
 			De:    a.id,
 			Para:  to,
@@ -399,10 +406,10 @@ func (a *hostAgent) connectAndServe(ctx context.Context) error {
 		})
 		if err != nil {
 			return
-		}
+	}
 		if err := writeText(envelope); err != nil {
 			slog.Warn("falha ao enviar mensagem de sinalização", "tipo", msgType, "erro", err)
-		}
+	}
 	}
 
 	// Envia keepalive "ping" respondido automaticamente pelo edge da Cloudflare sem acordar o Durable Object.
@@ -420,7 +427,7 @@ func (a *hostAgent) connectAndServe(ctx context.Context) error {
 					return
 				}
 			}
-		}
+	}
 	}()
 
 	for {
@@ -428,17 +435,17 @@ func (a *hostAgent) connectAndServe(ctx context.Context) error {
 		msgType, msgBytes, err := ws.ReadMessage()
 		if err != nil {
 			return err
-		}
+	}
 
 		if msgType == websocket.TextMessage && string(msgBytes) == "pong" {
 			continue
-		}
+	}
 
 		var msg protocol.MensagemSinal
 		if err := json.Unmarshal(msgBytes, &msg); err != nil {
 			slog.Warn("mensagem de sinalização malformada", "erro", err)
 			continue
-		}
+	}
 
 		switch msg.Tipo {
 		case "offer":
@@ -447,7 +454,7 @@ func (a *hostAgent) connectAndServe(ctx context.Context) error {
 			a.handleRemoteICE(msg)
 		case "error":
 			slog.Warn("erro reportado pelo servidor de sinalização", "dados", string(msg.Dados))
-		}
+	}
 	}
 }
 
@@ -469,7 +476,7 @@ func (a *hostAgent) handleOffer(ctx context.Context, msg protocol.MensagemSinal,
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c == nil {
 			return
-		}
+	}
 		sendSignal(peerID, "ice", c.ToJSON())
 	})
 
@@ -486,14 +493,14 @@ func (a *hostAgent) handleOffer(ctx context.Context, msg protocol.MensagemSinal,
 					)
 				}
 			}
-		}
+	}
 		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
 			a.pcMu.Lock()
 			if a.activePC == pc {
 				a.activePC = nil
 			}
 			a.pcMu.Unlock()
-		}
+	}
 	})
 
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
@@ -508,7 +515,7 @@ func (a *hostAgent) handleOffer(ctx context.Context, msg protocol.MensagemSinal,
 			a.attachFileChannel(dc)
 		case "chat":
 			a.attachChatChannel(dc)
-		}
+	}
 	})
 
 	var offer webrtc.SessionDescription
@@ -617,7 +624,7 @@ func (a *hostAgent) attachInputChannel(dc *webrtc.DataChannel) {
 		var ev protocol.EventoInput
 		if err := json.Unmarshal(m.Data, &ev); err != nil {
 			return
-		}
+	}
 
 		switch ev.Tipo {
 		case "mover":
@@ -642,14 +649,24 @@ func (a *hostAgent) attachInputChannel(dc *webrtc.DataChannel) {
 			input.ClicarDireito()
 		case "tecla":
 			input.DigitarTecla(ev.Tecla)
-		}
+	}
 	})
 }
 
 
 func (a *hostAgent) attachFileChannel(dc *webrtc.DataChannel) {
 	dc.OnMessage(func(m webrtc.DataChannelMessage) {
-		slog.Info("mensagem recebida no DataChannel de arquivos", "tamanho", len(m.Data))
+		resposta, err := a.fileTransfer.ProcessarMensagemHost(m.Data)
+		if err != nil {
+			slog.Warn("falha ao processar mensagem de arquivo", "erro", err)
+			return
+	}
+		if resposta == nil {
+			return
+	}
+		if err := dc.Send(resposta); err != nil {
+			slog.Warn("falha ao enviar resposta de arquivo", "erro", err)
+	}
 	})
 }
 
@@ -659,7 +676,7 @@ func (a *hostAgent) attachChatChannel(dc *webrtc.DataChannel) {
 		// Echo de volta para o controller
 		if err := dc.Send(m.Data); err != nil {
 			slog.Warn("falha ao enviar resposta de chat", "erro", err)
-		}
+	}
 	})
 }
 
@@ -675,7 +692,49 @@ func main() {
 	hostIDFlag := flag.String("id", "", "ID esperado do host; em novos cadastros, deve corresponder ao código de inscrição")
 	signalingURL := flag.String("signal", defaultSignalingURL, "URL WebSocket do servidor de sinalização")
 	reEnrollFlag := flag.Bool("re-enroll", false, "reinscrever o host usando BIP_ENROLLMENT_CODE")
+	provisionFlag := flag.Bool("provision", false, "provisionar o host na primeira instalação (lê BIP_PROVISION_NAME/PASSWORD/CODE do ambiente)")
 	flag.Parse()
+
+	if *provisionFlag {
+		name := strings.TrimSpace(os.Getenv("BIP_PROVISION_NAME"))
+		senha := os.Getenv("BIP_PROVISION_PASSWORD")
+		codigo := strings.TrimSpace(os.Getenv("BIP_PROVISION_CODE"))
+
+		if name == "" {
+			slog.Error("variável BIP_PROVISION_NAME é obrigatória para provisionamento")
+			os.Exit(1)
+	}
+		if senha == "" {
+			slog.Error("variável BIP_PROVISION_PASSWORD é obrigatória para provisionamento")
+			os.Exit(1)
+	}
+		if codigo == "" {
+			slog.Error("variável BIP_PROVISION_CODE é obrigatória para provisionamento")
+			os.Exit(1)
+	}
+
+		ctx := context.Background()
+		identity, err := registerHost(ctx, *signalingURL, codigo, name, *hostIDFlag)
+		if err != nil {
+			slog.Error("falha ao registrar o host durante o provisionamento", "erro", err)
+			os.Exit(1)
+	}
+
+		senhaHash, err := hostidentity.HashSenha(senha)
+		if err != nil {
+			slog.Error("falha ao gerar hash da senha", "erro", err)
+			os.Exit(1)
+	}
+		identity.SenhaHash = senhaHash
+
+		if err := hostidentity.Save(identity); err != nil {
+			slog.Error("falha ao salvar identidade protegida do host", "erro", err)
+			os.Exit(1)
+	}
+
+		slog.Info("host provisionado com sucesso", "id", identity.HostID, "hostname", name)
+		os.Exit(0)
+	}
 
 	var hostID string
 	var authToken string
@@ -694,7 +753,7 @@ func main() {
 		if err != nil {
 			slog.Error("falha ao reinscrever este host", "erro", err)
 			os.Exit(1)
-		}
+	}
 		hostID = identity.HostID
 		authToken = identity.Token
 	} else if identityErr == nil {
@@ -703,7 +762,7 @@ func main() {
 		if *hostIDFlag != "" && *hostIDFlag != hostID {
 			slog.Error("o ID informado não corresponde à identidade registrada", "id_registrado", hostID)
 			os.Exit(1)
-		}
+	}
 	} else if !errors.Is(identityErr, os.ErrNotExist) {
 		slog.Error("não foi possível carregar a identidade protegida do host", "erro", identityErr)
 		os.Exit(1)
@@ -738,6 +797,7 @@ func main() {
 	gerenteFT := filetransfer.NovoGerente(downloadDir, uploadDir, slog.Default())
 
 	agent := newHostAgent(hostID, defaultHostname, *signalingURL, authToken, gerenteFT)
+	gerenteFT.SetCapturer(agent.Capturer())
 
 	// Inicializa o cliente de auto-update e dispara verificação inicial e periódica.
 	updateClient := update.NovoClient("bip-host", appVersion, appChannel, defaultManifestURL)
@@ -746,7 +806,7 @@ func main() {
 		time.Sleep(30 * time.Second)
 		if err := verificarEAplicarUpdate(updateClient); err != nil {
 			slog.Warn("falha na verificação inicial de atualização", "erro", err)
-		}
+	}
 
 		ticker := time.NewTicker(updateCheckInterval)
 		defer ticker.Stop()
@@ -759,7 +819,7 @@ func main() {
 					slog.Warn("falha na verificação periódica de atualização", "erro", err)
 				}
 			}
-		}
+	}
 	}()
 
 	agent.run(ctx)
@@ -783,3 +843,4 @@ func verificarEAplicarUpdate(u *update.Client) error {
 	}
 	return nil
 }
+

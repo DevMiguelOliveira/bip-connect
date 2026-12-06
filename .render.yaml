@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: bip-connect-update-server
+    env: node
+    rootDirectory: cloud/update-server
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: UPDATE_MANIFEST_DIR
+        value: /opt/render/project/src/installer/manifests
+      - key: UPDATE_DOWNLOAD_DIR
+        value: /opt/render/project/src/installer/downloads
+    # Health check automático do Render usa a porta atribuída.
+    # O endpoint /health já existe em server.js.

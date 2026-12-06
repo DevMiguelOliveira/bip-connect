@@ -17,5 +17,6 @@ export type {
     ICEServerDTO,
     ManagedHost,
     NovoUsuarioDTO,
+    UpdateInfo,
     UsuarioDTO
 } from "./models.js";

@@ -45,6 +45,7 @@ type Client struct {
 	currentVer  string
 	channel     string
 	manifestURL string
+	authToken   string
 	httpClient  *http.Client
 	onProgress  func(downloaded, total int64)
 }
@@ -66,6 +67,20 @@ func (c *Client) ComProgress(fn func(downloaded, total int64)) *Client {
 	return c
 }
 
+// ComAuthToken define um token de autenticação (Bearer) enviado nos requests ao servidor de update.
+// Usado quando o servidor exige UPDATE_AUTH_TOKEN para proteger downloads de binários.
+func (c *Client) ComAuthToken(token string) *Client {
+	c.authToken = token
+	return c
+}
+
+// aplicarAutorizacao adiciona o cabeçalho Authorization Bearer quando um token está configurado.
+func (c *Client) aplicarAutorizacao(req *http.Request) {
+	if c.authToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.authToken)
+	}
+}
+
 // VerificarAtualizacao consulta o manifesto e retorna se há uma versão mais nova.
 func (c *Client) VerificarAtualizacao() (*VersionInfo, error) {
 	req, err := http.NewRequest(http.MethodGet, c.manifestURL, nil)
@@ -74,6 +89,7 @@ func (c *Client) VerificarAtualizacao() (*VersionInfo, error) {
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "BipConnect-Update/"+c.currentVer)
+	c.aplicarAutorizacao(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -111,6 +127,7 @@ func (c *Client) BaixarAtualizacao(info *VersionInfo) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("montar requisição de download: %w", err)
 	}
+	c.aplicarAutorizacao(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

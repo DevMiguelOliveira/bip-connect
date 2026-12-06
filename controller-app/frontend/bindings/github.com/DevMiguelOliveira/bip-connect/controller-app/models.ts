@@ -28,6 +28,11 @@ export interface AuthResult {
     "nome": string;
     "role": string;
     "login": string;
+
+    /**
+     * ex: ["visual", "controle", "arquivos"]
+     */
+    "permissoes": string[] | null;
 }
 
 export interface HostEnrollment {
@@ -77,6 +82,14 @@ export interface NovoUsuarioDTO {
     "role": string;
     "senha": string;
     "permissoes"?: string[] | null;
+}
+
+/**
+ * UpdateInfo representa o resultado de verificação de atualização.
+ */
+export interface UpdateInfo {
+    "versao": string;
+    "tamanho": number;
 }
 
 /**

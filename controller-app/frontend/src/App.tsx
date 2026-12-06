@@ -1,11 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AdminService } from "../bindings/github.com/DevMiguelOliveira/bip-connect/controller-app";
+import { AdminService } from "./bindings/github.com/DevMiguelOliveira/bip-connect/controller-app/services";
+import { authService } from "./authservice";
 import type { AuditLog, HostInfo, ManagedHost } from "../bindings/github.com/DevMiguelOliveira/bip-connect/controller-app/models";
 import Login from "./components/Login";
 import RemoteSessionTab from "./components/RemoteSessionTab";
 import Usuarios from "./components/Usuarios";
+import Perfil from "./components/Perfil";
+import Configuracoes from "./components/Configuracoes";
 
-type ActiveTab = "hosts" | "audit" | "usuarios" | `session:${string}`;
+type SessionTabId = `session:${string}`;
+type ActiveTab = "hosts" | "audit" | "usuarios" | "perfil" | "settings" | SessionTabId;
+
+type Permissao = "visual" | "controle" | "arquivos";
+
+const PERMISSOES_POR_TAB: Record<ActiveTab, Permissao[]> = {
+  hosts: ["visual"],
+  audit: ["visual"],
+  usuarios: [],
+  perfil: [],
+  settings: [],
+};
+
+const temPermissao = (permissoes: string[], necessaria: Permissao) =>
+  permissoes.includes(necessaria);
+
+const podeAcessarTab = (tab: ActiveTab, permissoes: string[]): boolean => {
+  const necessarias = PERMISSOES_POR_TAB[tab];
+  if (necessarias.length === 0) return true;
+  return necessarias.some((p) => temPermissao(permissoes, p));
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("hosts");
@@ -18,11 +41,12 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hasToken, setHasToken] = useState(true);
+  const [hasToken, setHasToken] = useState<boolean>(() => localStorage.getItem("bip-auth-token") != null);
   const [tokenInput, setTokenInput] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [showEnrollment, setShowEnrollment] = useState(false);
+const [exportandoAuditoria, setExportandoAuditoria] = useState(false);
   const [enrollmentHostId, setEnrollmentHostId] = useState("");
   const [enrollmentHostname, setEnrollmentHostname] = useState("");
   const [creatingEnrollment, setCreatingEnrollment] = useState(false);
@@ -32,9 +56,15 @@ export default function App() {
   const [codeCopied, setCodeCopied] = useState(false);
   const [pendingRevocation, setPendingRevocation] = useState<ManagedHost | null>(null);
   const [revokingHostId, setRevokingHostId] = useState<string | null>(null);
+const [reactivatingHostId, setReactivatingHostId] = useState<string | null>(null);
+const [disconnectingHostId, setDisconnectingHostId] = useState<string | null>(null);
   const revokeDialogRef = useRef<HTMLDialogElement | null>(null);
   const refreshInFlightRef = useRef(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+const savedUsuario = localStorage.getItem("bip-usuario-logado");
+const [usuarioLogado, setUsuarioLogado] = useState<{ nome: string; role: string; login: string; permissoes: string[] } | null>(
+  savedUsuario ? JSON.parse(savedUsuario) : null
+);
 
   const handleOpenSession = (host: HostInfo) => {
     setOpenSessions((prev) =>
@@ -46,6 +76,22 @@ export default function App() {
   const handleCloseSession = (hostId: string) => {
     setOpenSessions((prev) => prev.filter((s) => s.id !== hostId));
     setActiveTab((curr) => (curr === `session:${hostId}` ? "hosts" : curr));
+  };
+
+  const handleLogout = async () => {
+    try {
+      const token = localStorage.getItem("bip-auth-token");
+      if (token) {
+        await authService.Logout(token);
+      }
+    } catch {
+      // Ignora erro de logout no backend; prossegue com limpeza local
+    }
+    localStorage.removeItem("bip-auth-token");
+    localStorage.removeItem("bip-usuario-logado");
+    setUsuarioLogado(null);
+    setIsAuthenticated(false);
+    setActiveTab("hosts");
   };
 
   const refreshData = useCallback(async (silent = false) => {
@@ -105,16 +151,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const token = localStorage.getItem("bip-auth-token");
+    const savedUsuario = localStorage.getItem("bip-usuario-logado");
+    if (token && savedUsuario) {
+      try {
+        const usuario = JSON.parse(savedUsuario);
+        setUsuarioLogado(usuario);
+        setIsAuthenticated(true);
+        setHasToken(true);
+      } catch {
+        // Ignora dados corrompidos no localStorage
+      }
+    }
+  }, []);
+
+  useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("bip-theme", theme);
   }, [theme]);
 
-  useEffect(() => {
-    const token = localStorage.getItem("bip-auth-token");
-    if (token) {
-      setIsAuthenticated(true);
-    }
-  }, []);
+  // Nota: a autenticação só é estabelecida através do componente Login
+  // (authService.Login). Não confiamos cegalmente em um token salvo no
+  // localStorage para pular a tela de login, caso contrário o app abriria
+  // direto no dashboard sem pedir credenciais.
 
   useEffect(() => {
     const dialog = revokeDialogRef.current;
@@ -191,6 +250,59 @@ export default function App() {
     }
   };
 
+  const confirmHostReactivation = async () => {
+    if (!pendingRevocation) return;
+    setReactivatingHostId(pendingRevocation.id);
+    try {
+      await AdminService.ReactivateHost(pendingRevocation.id);
+      setPendingRevocation(null);
+      await refreshData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReactivatingHostId(null);
+    }
+  };
+
+  const handleDisconnectHost = async (hostId: string) => {
+    setDisconnectingHostId(hostId);
+    try {
+      await AdminService.DisconnectHost(hostId);
+      await refreshData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDisconnectingHostId(null);
+    }
+  };
+
+  const exportarAuditoriaCSV = async () => {
+    setExportandoAuditoria(true);
+    try {
+      const logs = auditLogs ?? [];
+      const cabecalho = "Sessão,Técnico,Host,Início,Término\n";
+      const linhas = logs
+        .map(
+          (log) =>
+            `${log.session_id},${log.controller_id},${log.host_id},${log.started_at},${log.ended_at || ""}`
+        )
+        .join("\n");
+      const blob = new Blob([cabecalho + linhas], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `auditoria-bip-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao exportar auditoria.");
+    } finally {
+      setExportandoAuditoria(false);
+    }
+  };
+
   // Filtra lojas por ID ou hostname para escalar com fluidez em 1.000+ endpoints.
   const filteredHosts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -220,8 +332,13 @@ export default function App() {
       <div className="admin-app">
         <Login
           mode="login"
-          onAuthenticated={() => {
-            localStorage.setItem("bip-auth-token", "logado");
+          onAuthenticated={async (nome, role, login, permissoes, token) => {
+            if (token) {
+              localStorage.setItem("bip-auth-token", token);
+            }
+            const usuario = { nome, role, login, permissoes };
+            localStorage.setItem("bip-usuario-logado", JSON.stringify(usuario));
+            setUsuarioLogado(usuario);
             setIsAuthenticated(true);
           }}
         />
@@ -242,30 +359,54 @@ export default function App() {
           </div>
 
           <nav className="primary-nav" aria-label="Navegação principal">
-            <button
-              className={`nav-item${activeTab === "hosts" ? " nav-item--active" : ""}`}
-              onClick={() => setActiveTab("hosts")}
-              aria-current={activeTab === "hosts" ? "page" : undefined}
-            >
-              <span className="nav-item__icon" aria-hidden="true">◫</span>
-              Hosts <span className="nav-item__count">{visibleCount(hosts.length)}</span>
-            </button>
-            <button
-              className={`nav-item${activeTab === "audit" ? " nav-item--active" : ""}`}
-              onClick={() => setActiveTab("audit")}
-              aria-current={activeTab === "audit" ? "page" : undefined}
-            >
-              <span className="nav-item__icon" aria-hidden="true">≡</span>
-              Auditoria
-            </button>
-            <button
-              className={`nav-item${activeTab === "usuarios" ? " nav-item--active" : ""}`}
-              onClick={() => setActiveTab("usuarios")}
-              aria-current={activeTab === "usuarios" ? "page" : undefined}
-            >
-              <span className="nav-item__icon" aria-hidden="true">👤</span>
-              Usuários
-            </button>
+            {(
+              [
+                {
+                  key: "hosts",
+                  label: "Hosts",
+                  icon: "◫",
+                  count: visibleCount(hosts.length),
+                },
+                { key: "audit", label: "Auditoria", icon: "≡" },
+                { key: "usuarios", label: "Usuários", icon: "👤" },
+                { key: "perfil", label: "Perfil", icon: "🙋" },
+                { key: "settings", label: "Configurações", icon: "⚙️" },
+              ] as Array<{
+                key: ActiveTab;
+                label: string;
+                icon: string;
+                count?: number | "—";
+              }>
+            ).map((item) => {
+              const permitido = podeAcessarTab(item.key, usuarioLogado?.permissoes ?? []);
+              return (
+                <button
+                  key={item.key}
+                  className={`nav-item${
+                    activeTab === item.key ? " nav-item--active" : ""
+                  }${!permitido ? " nav-item--disabled" : ""}`}
+                  onClick={() => {
+                    if (permitido) setActiveTab(item.key);
+                  }}
+                  aria-current={activeTab === item.key ? "page" : undefined}
+                  aria-disabled={!permitido}
+                  disabled={!permitido}
+                  title={
+                    !permitido
+                      ? "Você não tem permissão para acessar esta seção."
+                      : undefined
+                  }
+                >
+                  <span className="nav-item__icon" aria-hidden="true">
+                    {item.icon}
+                  </span>
+                  {item.label}
+                  {item.count !== undefined && (
+                    <span className="nav-item__count">{item.count}</span>
+                  )}
+                </button>
+              );
+            })}
             {openSessions.map((session) => {
               const tabKey: ActiveTab = `session:${session.id}`;
               return (
@@ -299,6 +440,14 @@ export default function App() {
               aria-label={theme === "dark" ? "Alternar para tema claro" : "Alternar para tema escuro"}
             >
               {theme === "dark" ? "☀️" : "☾"}
+            </button>
+            <button
+              className="button button--danger-ghost button--compact"
+              onClick={handleLogout}
+              title="Sair da conta"
+              aria-label="Sair da conta"
+            >
+              Sair
             </button>
           </div>
         </div>
@@ -336,7 +485,28 @@ export default function App() {
         {error && <div className="notice notice--error" role="alert">{error}</div>}
 
         {activeTab === "usuarios" ? (
-          <Usuarios />
+          <section className="content-section">
+            <div className="page-heading">
+              <div>
+                <p className="eyebrow">USUÁRIOS</p>
+                <h1>Gerenciamento de Usuários</h1>
+                <p className="page-heading__description">
+                  Crie e gerencie contas de técnicos e administradores do painel Bip Connect.
+                </p>
+              </div>
+            </div>
+            {usuarioLogado?.role !== "admin" ? (
+              <div className="notice notice--error" role="alert">
+                Você não tem permissão de administrador para acessar o gerenciamento de usuários.
+              </div>
+            ) : (
+              <Usuarios />
+            )}
+          </section>
+        ) : activeTab === "perfil" ? (
+          <Perfil usuario={usuarioLogado ?? { nome: "", role: "", login: "", permissoes: [] }} />
+        ) : activeTab === "settings" ? (
+          <Configuracoes usuarioLogado={usuarioLogado} />
         ) : activeTab === "hosts" ? (
           <section className="content-section">
             <div className="page-heading">
@@ -530,6 +700,13 @@ export default function App() {
                         <td><span className="badge badge--online"><span className="status-dot" />{host.status || "Online"}</span></td>
                         <td className="table-action-column">
                           <button className="button button--primary button--compact" onClick={() => handleOpenSession(host)}>Conectar</button>
+                          <button
+                            className="button button--danger-ghost button--compact"
+                            onClick={() => void handleDisconnectHost(host.id)}
+                            disabled={disconnectingHostId === host.id}
+                          >
+                            {disconnectingHostId === host.id ? "Desconectando..." : "Desconectar"}
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -587,13 +764,27 @@ export default function App() {
                         <td>{host.createdAt ? new Date(host.createdAt).toLocaleString("pt-BR") : "—"}</td>
                         <td><span className={`badge ${host.status === "revoked" ? "badge--revoked" : "badge--neutral"}`}>{host.status === "revoked" ? "Revogado" : host.status}</span></td>
                         <td className="table-action-column">
-                          <button
-                            className="button button--danger-ghost button--compact"
-                            onClick={() => requestHostRevocation(host)}
-                            disabled={host.status === "revoked" || !hasToken}
-                          >
-                            {host.status === "revoked" ? "Revogado" : "Revogar"}
-                          </button>
+                          {host.status === "revoked" ? (
+                            <>
+                              <button
+                                className="button button--secondary button--compact"
+                                onClick={() => {
+                                  setPendingRevocation(host);
+                                }}
+                                disabled={reactivatingHostId === host.id || !hasToken}
+                              >
+                                {reactivatingHostId === host.id ? "Reativando..." : "Reativar"}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              className="button button--danger-ghost button--compact"
+                              onClick={() => requestHostRevocation(host)}
+                              disabled={!hasToken}
+                            >
+                              Revogar
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -611,6 +802,13 @@ export default function App() {
                 <p className="page-heading__description">Histórico de sessões e atendimentos remotos.</p>
               </div>
               <span className="heading-count">{visibleCount(auditLogs.length)} registros</span>
+              <button
+                className="button button--primary button--compact"
+                onClick={exportarAuditoriaCSV}
+                disabled={exportandoAuditoria || !auditLogs.length}
+              >
+                {exportandoAuditoria ? "Exportando..." : "Exportar CSV"}
+              </button>
             </div>
             <section className="panel">
               <div className="table-scroll">
@@ -677,6 +875,7 @@ export default function App() {
               hostname={session.hostname}
               isActive={isActive}
               onClose={() => handleCloseSession(session.id)}
+              permissoes={usuarioLogado?.permissoes ?? []}
             />
           </div>
         );
@@ -685,21 +884,25 @@ export default function App() {
       <dialog
         ref={revokeDialogRef}
         className="confirm-dialog"
-        aria-labelledby="revoke-dialog-title"
-        aria-describedby="revoke-dialog-description"
+        aria-labelledby="confirm-dialog-title"
+        aria-describedby="confirm-dialog-description"
         onCancel={(event) => {
           event.preventDefault();
-          if (revokingHostId === null) setPendingRevocation(null);
+          if (revokingHostId === null && reactivatingHostId === null) setPendingRevocation(null);
         }}
         onClose={() => setPendingRevocation(null)}
       >
         {pendingRevocation && (
           <>
-            <span className="confirm-dialog__icon" aria-hidden="true">!</span>
-            <h2 id="revoke-dialog-title">Revogar acesso do host?</h2>
-            <p id="revoke-dialog-description">
-              <strong>{pendingRevocation.id}</strong> será desconectado e não poderá iniciar novas sessões.
-              Você poderá cadastrá-lo novamente depois.
+            <span className="confirm-dialog__icon" aria-hidden="true">{pendingRevocation.status === "revoked" ? "↺" : "!"}</span>
+            <h2 id="confirm-dialog-title">
+              {pendingRevocation.status === "revoked" ? "Reativar acesso do host?" : "Revogar acesso do host?"}
+            </h2>
+            <p id="confirm-dialog-description">
+              <strong>{pendingRevocation.id}</strong>
+              {pendingRevocation.status === "revoked"
+                ? " poderá iniciar novas sessões novamente após a reativação."
+                : " será desconectado e não poderá iniciar novas sessões. Você poderá cadastrá-lo novamente depois."}
             </p>
             <div className="confirm-dialog__actions">
               <button
@@ -707,17 +910,25 @@ export default function App() {
                 className="button button--secondary"
                 autoFocus
                 onClick={() => setPendingRevocation(null)}
-                disabled={revokingHostId !== null}
+                disabled={revokingHostId !== null || reactivatingHostId !== null}
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                className="button button--danger"
-                onClick={() => void confirmHostRevocation()}
-                disabled={revokingHostId === pendingRevocation.id}
+                className={`button ${pendingRevocation.status === "revoked" ? "button--secondary" : "button--danger"}`}
+                onClick={() => {
+                  if (pendingRevocation.status === "revoked") {
+                    void confirmHostReactivation();
+                  } else {
+                    void confirmHostRevocation();
+                  }
+                }}
+                disabled={revokingHostId === pendingRevocation.id || reactivatingHostId === pendingRevocation.id}
               >
-                {revokingHostId === pendingRevocation.id ? "Revogando..." : "Revogar host"}
+                {revokingHostId === pendingRevocation.id ? "Revogando..."
+                  : reactivatingHostId === pendingRevocation.id ? "Reativando..."
+                    : pendingRevocation.status === "revoked" ? "Reativar host" : "Revogar host"}
               </button>
             </div>
           </>

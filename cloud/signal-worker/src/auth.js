@@ -35,7 +35,7 @@ export async function matchesSecret(secret, expectedHash) {
   return constantTimeEqual(await hashSecret(secret), expectedHash);
 }
 
-export function isAuthorized(request, requiredToken, allowQueryToken = false) {
+export function isAuthorized(request, requiredToken) {
   if (!requiredToken) {
     return false;
   }
@@ -44,14 +44,6 @@ export function isAuthorized(request, requiredToken, allowQueryToken = false) {
   if (authHeader.startsWith("Bearer ")) {
     const token = authHeader.slice(7);
     if (constantTimeEqual(token, requiredToken)) {
-      return true;
-    }
-  }
-
-  if (allowQueryToken) {
-    const url = new URL(request.url);
-    const queryToken = url.searchParams.get("token") || "";
-    if (queryToken && constantTimeEqual(queryToken, requiredToken)) {
       return true;
     }
   }

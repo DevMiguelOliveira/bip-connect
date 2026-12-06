@@ -8,11 +8,14 @@ import (
 	"runtime"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Identity struct {
-	HostID string `json:"hostId"`
-	Token  string `json:"token"`
+	HostID    string `json:"hostId"`
+	Token     string `json:"token"`
+	SenhaHash string `json:"senhaHash,omitempty"`
 }
 
 type dataBlob struct {
@@ -28,6 +31,26 @@ var (
 	procLocalFree            = kernel32.NewProc("LocalFree")
 	cryptProtectUIForbidden  = uintptr(0x1)
 )
+
+// HashSenha gera um hash bcrypt da senha em texto plano.
+func HashSenha(senha string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(senha), bcrypt.DefaultCost)
+	if err != nil {
+		return "", fmt.Errorf("gerar hash da senha: %w", err)
+	}
+	return string(hash), nil
+}
+
+// VerificarSenha compara uma senha em texto plano com um hash bcrypt armazenado.
+func VerificarSenha(senha, hash string) error {
+	if hash == "" {
+		return fmt.Errorf("hash de senha não configurado")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(senha)); err != nil {
+		return fmt.Errorf("senha incorreta: %w", err)
+	}
+	return nil
+}
 
 func Load() (Identity, error) {
 	var identity Identity

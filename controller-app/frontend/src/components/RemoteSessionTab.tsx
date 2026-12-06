@@ -6,6 +6,7 @@ interface RemoteSessionTabProps {
   hostname: string;
   isActive: boolean;
   onClose: () => void;
+  permissoes: string[];
 }
 
 type SessionStatus = "connecting" | "connected" | "failed" | "disconnected";
@@ -38,6 +39,7 @@ export default function RemoteSessionTab({
   hostname,
   isActive,
   onClose,
+  permissoes,
 }: RemoteSessionTabProps) {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -85,6 +87,9 @@ export default function RemoteSessionTab({
   const [compact, setCompact] = useState(false);
   const [gravando, setGravando] = useState(false);
   const [tempoGravacao, setTempoGravacao] = useState(0);
+
+  // Verifica se o usuário logado possui a permissão necessária.
+  const temPermissao = (necessaria: string) => permissoes.includes(necessaria);
   const lastFrameTimeRef = useRef<number>(0);
   const frameCountRef = useRef(0);
   const metricsTimerRef = useRef<number | null>(null);
@@ -200,6 +205,12 @@ export default function RemoteSessionTab({
 
     (async () => {
       try {
+        if (!temPermissao("visual")) {
+          setStatus("failed");
+          setStatusText("Sem permissão para visualizar esta tela.");
+          return;
+        }
+
         const [wsUrl, iceServers] = await Promise.all([
           AdminService.GetSignalingURL(controllerId, hostId),
           AdminService.GetICEServers(),
@@ -510,6 +521,7 @@ export default function RemoteSessionTab({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isLocalControl(e.target) || e.repeat || e.key === "Tab" || e.key === "Escape") return;
+      if (!temPermissao("controle")) return;
       if (!dcInputRef.current || dcInputRef.current.readyState !== "open") return;
       const code = e.code || e.key;
       if (pressedKeysRef.current.has(code)) return;
@@ -520,6 +532,7 @@ export default function RemoteSessionTab({
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      if (!temPermissao("controle")) return;
       const code = e.code || e.key;
       const pressed = pressedKeysRef.current.get(code);
       if (!pressed) return;
@@ -602,6 +615,7 @@ export default function RemoteSessionTab({
   };
 
   const sendPointerUp = (e: React.PointerEvent<HTMLImageElement>) => {
+    if (!temPermissao("controle")) return;
     const pressed = pressedButtonsRef.current.get(e.pointerId);
     if (!pressed) return;
     const coordinates = getMouseCoordinates(e) ?? pressed;
@@ -617,6 +631,7 @@ export default function RemoteSessionTab({
   // ---- Transferencia de Arquivos ----
 
   const solicitarListaArquivos = useCallback(() => {
+    if (!temPermissao("arquivos")) return;
     const dc = dcArquivosRef.current;
     if (dc?.readyState === "open") {
       dc.send(JSON.stringify({ tipo: "arquivo_lista_request", host_id: hostId }));
@@ -625,6 +640,7 @@ export default function RemoteSessionTab({
   }, [hostId]);
 
   const trocarMonitor = useCallback((monitorId: number) => {
+    if (!temPermissao("controle")) return;
     const dc = dcArquivosRef.current;
     if (dc?.readyState !== "open") return;
     dc.send(JSON.stringify({ tipo: "monitor_trocar_request", monitor_id: monitorId }));
@@ -632,6 +648,7 @@ export default function RemoteSessionTab({
   }, []);
 
   const iniciarDownload = useCallback((arquivoId: string, nomeArquivo: string, tamanho: number) => {
+    if (!temPermissao("arquivos")) return;
     const dc = dcArquivosRef.current;
     if (dc?.readyState !== "open") return;
     const idTransfer = `dl-${Date.now()}`;
@@ -647,6 +664,7 @@ export default function RemoteSessionTab({
   }, []);
 
   const iniciarUploadChunks = useCallback((arquivoId: string, arquivo: File) => {
+    if (!temPermissao("arquivos")) return;
     const dc = dcArquivosRef.current;
     if (dc?.readyState !== "open") return;
     const tamanhoChunk = 64 * 1024;
@@ -957,6 +975,7 @@ export default function RemoteSessionTab({
           draggable={false}
           alt={`Tela remota de ${hostId}`}
           onPointerMove={(e) => {
+            if (!temPermissao("controle")) return;
             const coordinates = getMouseCoordinates(e);
             if (!coordinates) return;
             for (const [pointerId, pressed] of pressedButtonsRef.current) {
@@ -971,6 +990,7 @@ export default function RemoteSessionTab({
             }
           }}
           onPointerDown={(e) => {
+            if (!temPermissao("controle")) return;
             const button = mouseButton(e.button);
             const coordinates = getMouseCoordinates(e);
             if (!button || !coordinates) return;
@@ -982,6 +1002,7 @@ export default function RemoteSessionTab({
           onPointerUp={sendPointerUp}
           onPointerCancel={sendPointerUp}
           onWheel={(e) => {
+            if (!temPermissao("controle")) return;
             e.preventDefault();
             sendInput({ tipo: "mouse_wheel", delta: e.deltaY < 0 ? 1 : -1 });
           }}

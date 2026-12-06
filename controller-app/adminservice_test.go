@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/DevMiguelOliveira/bip-connect/pkg/update"
 )
 
 func TestGetSignalingURLUsesShortLivedTicket(t *testing.T) {
@@ -73,6 +75,93 @@ func TestListManagedHostsUsesControllerAuthorization(t *testing.T) {
 	}
 	if len(hosts) != 1 || hosts[0].ID != "store-17" || hosts[0].Status != "offline" {
 		t.Fatalf("ListManagedHosts() = %+v, want one offline host", hosts)
+	}
+}
+
+func TestVerificarUpdateAdminRetornaAtualizacaoDisponivel(t *testing.T) {
+	manifest := `{
+		"app_name": "bip-admin",
+		"version": "1.1.0",
+		"channel": "stable",
+		"platform": "windows",
+		"arch": "amd64",
+		"latest": {
+			"version": "1.1.0",
+			"url": "https://bip-connect.onrender.com/update/bip-admin-1.1.0.exe",
+			"sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+			"size": 123456,
+			"published_at": "2026-12-05T00:00:00Z",
+			"mandatory": false,
+			"changelog": "Melhorias de estabilidade"
+		},
+		"updated_at": "2026-12-05T00:00:00Z"
+	}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("request = %s, want GET", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(manifest))
+	}))
+	defer server.Close()
+
+	service := &AdminService{
+		baseURL: server.URL,
+		client:  server.Client(),
+		updateClient: update.NovoClient("bip-admin", "1.0.0", "stable", server.URL),
+	}
+
+	info, err := service.VerificarUpdateAdmin()
+	if err != nil {
+		t.Fatalf("VerificarUpdateAdmin() error = %v", err)
+	}
+	if info == nil {
+		t.Fatal("VerificarUpdateAdmin() retornou nil, esperava atualização disponível")
+	}
+	if info.Versao != "1.1.0" {
+		t.Errorf("Versao = %q, want %q", info.Versao, "1.1.0")
+	}
+	if info.Tamanho != 123456 {
+		t.Errorf("Tamanho = %d, want %d", info.Tamanho, 123456)
+	}
+}
+
+func TestVerificarUpdateAdminSemAtualizacao(t *testing.T) {
+	manifest := `{
+		"app_name": "bip-admin",
+		"version": "1.0.0",
+		"channel": "stable",
+		"platform": "windows",
+		"arch": "amd64",
+		"latest": {
+			"version": "1.0.0",
+			"url": "",
+			"sha256": "",
+			"size": 0,
+			"published_at": "",
+			"mandatory": false,
+			"changelog": ""
+		},
+		"updated_at": "2026-12-05T00:00:00Z"
+	}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(manifest))
+	}))
+	defer server.Close()
+
+	service := &AdminService{
+		baseURL: server.URL,
+		client:  server.Client(),
+		updateClient: update.NovoClient("bip-admin", "1.0.0", "stable", server.URL),
+	}
+
+	info, err := service.VerificarUpdateAdmin()
+	if err != nil {
+		t.Fatalf("VerificarUpdateAdmin() error = %v", err)
+	}
+	if info != nil {
+		t.Errorf("VerificarUpdateAdmin() = %+v, want nil (sem atualização)", info)
 	}
 }
 

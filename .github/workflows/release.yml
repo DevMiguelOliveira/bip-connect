@@ -85,6 +85,16 @@ jobs:
         working-directory: controller-app
         run: wails3 build -nocolour
 
+      - name: Code sign Windows executables (opcional)
+        if: env.CODE_SIGN_PFX_PATH != '' && env.CODE_SIGN_PFX_PASS != ''
+        shell: pwsh
+        run: |
+          ./installer/windows/sign-installers.ps1
+        env:
+          CODE_SIGN_PFX_PATH: ${{ secrets.CODE_SIGN_PFX_PATH }}
+          CODE_SIGN_PFX_PASS: ${{ secrets.CODE_SIGN_PFX_PASS }}
+          CODE_SIGN_TIMESTAMP: ${{ secrets.CODE_SIGN_TIMESTAMP || 'http://timestamp.digicert.com' }}
+
       - name: Install Worker dependencies
         working-directory: cloud/signal-worker
         run: npm ci

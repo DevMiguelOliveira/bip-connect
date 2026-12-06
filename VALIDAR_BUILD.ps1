@@ -101,7 +101,7 @@ Test-ComandoComSaida "go vet (raiz)" { go vet ./... }
 # 4. Build do Host (Windows)
 # =============================================================================
 New-Item -ItemType Directory -Force -Path dist | Out-Null
-Test-ComandoComSaida "Build do bip-host.exe" { go build -trimpath -o dist\bip-host.exe ./cmd/host }
+Test-ComandoComSaida "Build do bip-host.exe" { go build -trimpath -ldflags="-s -w -H=windowsgui" -o dist\bip-host.exe ./cmd/host }
 
 # =============================================================================
 # 5. Build do Controller Legado
@@ -149,7 +149,7 @@ if ($temNode) {
 if ($temNode) {
     Test-ComandoComSaida "Instalar Wails CLI" { go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0 }
     Push-Location "$raiz\controller-app"
-    Test-ComandoComSaida "Build do Wails (controller-app)" { wails3 build -nocolour }
+    Test-ComandoComSaida "Build do Wails (controller-app)" { wails3 build -nocolour -ldflags "-H=windowsgui" }
     Pop-Location
     Write-Host ""
 }
