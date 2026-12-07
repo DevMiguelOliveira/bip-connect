@@ -139,7 +139,7 @@ jobs:
       contents: write
     steps:
       - name: Download unsigned release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-release-unsigned
           path: dist
