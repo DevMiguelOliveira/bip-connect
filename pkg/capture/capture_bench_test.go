@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math/rand/v2"
@@ -54,26 +55,47 @@ func noiseFrame() *image.RGBA {
 	return img
 }
 
-func benchmarkEncodeAdaptiveJPEG(b *testing.B, img *image.RGBA) {
+func benchmarkEncodeAdaptiveJPEG(b *testing.B, img *image.RGBA, quality int) {
 	sc := &ScreenCapturer{}
 	b.ReportAllocs()
 	b.ResetTimer()
+	encodedBytes := 0
 	for b.Loop() {
-		frame, err := sc.encodeAdaptiveJPEG(img, 55)
+		frame, err := sc.encodeAdaptiveJPEG(img, quality)
 		if err != nil {
 			b.Fatal(err)
 		}
 		if len(frame) == 0 {
 			b.Fatal("quadro vazio")
 		}
+		encodedBytes = len(frame)
 	}
+	b.ReportMetric(float64(encodedBytes), "bytes/frame")
 }
 
 func BenchmarkEncodeAdaptiveJPEG(b *testing.B) {
 	b.Run("desktop_1080p", func(b *testing.B) {
-		benchmarkEncodeAdaptiveJPEG(b, desktopFrame())
+		benchmarkEncodeAdaptiveJPEG(b, desktopFrame(), 55)
 	})
 	b.Run("noise_1080p", func(b *testing.B) {
-		benchmarkEncodeAdaptiveJPEG(b, noiseFrame())
+		benchmarkEncodeAdaptiveJPEG(b, noiseFrame(), 55)
 	})
+}
+
+// BenchmarkEncodeAdaptiveJPEGQuality mede o custo e o tamanho produzido em
+// níveis de qualidade úteis para calibrar o fluxo de tela sem alterar o padrão.
+func BenchmarkEncodeAdaptiveJPEGQuality(b *testing.B) {
+	for _, scenario := range []struct {
+		name  string
+		frame func() *image.RGBA
+	}{
+		{name: "desktop_1080p", frame: desktopFrame},
+		{name: "noise_1080p", frame: noiseFrame},
+	} {
+		for _, quality := range []int{35, 55, 75} {
+			b.Run(fmt.Sprintf("%s/q%d", scenario.name, quality), func(b *testing.B) {
+				benchmarkEncodeAdaptiveJPEG(b, scenario.frame(), quality)
+			})
+		}
+	}
 }
