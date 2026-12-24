@@ -1,5 +1,7 @@
 # Bip Connect
 
+[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/DevMiguelOliveira/bip-connect?utm_source=badge)
+
 Bip Connect é uma solução de suporte remoto para Windows baseada em WebRTC, Workers da Cloudflare e um painel administrativo Wails.
 
 ## Componentes
@@ -126,11 +128,22 @@ npm test
 npm exec -- wrangler deploy --dry-run
 ```
 
+## Benchmarks
+
+Os benchmarks Go medem os caminhos quentes do host: a codificação JPEG de cada quadro de tela (`pkg/capture`), a decodificação dos eventos de mouse e teclado (`pkg/protocol`) e o processamento dos chunks de transferência de arquivos (`pkg/filetransfer`). Eles rodam em Linux, sem tela nem DXGI:
+
+```powershell
+go test -run=^$ -bench=. ./pkg/...
+```
+
+O workflow `.github/workflows/codspeed.yml` executa esses benchmarks com o [CodSpeed](https://app.codspeed.io/DevMiguelOliveira/bip-connect) em cada push na `main` e em cada pull request, e comenta no pull request as variações de desempenho.
+
 Para as verificações de contribuição e commits, consulte [CONTRIBUTING.md](./CONTRIBUTING.md). Para reportar problemas de segurança de forma privada, consulte [SECURITY.md](./SECURITY.md).
 
 ## Integração contínua
 
 O workflow `.github/workflows/ci.yml` valida Go, a interface Wails e o Worker em pushes e pull requests.
+O workflow `.github/workflows/codspeed.yml` mede o desempenho dos pacotes Go com o CodSpeed.
 O Dependabot verifica semanalmente os módulos Go, os pacotes npm e as actions do GitHub.
 
 ## Releases
