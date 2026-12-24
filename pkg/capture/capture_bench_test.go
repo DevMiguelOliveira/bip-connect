@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
@@ -59,7 +60,7 @@ func benchmarkEncodeAdaptiveJPEG(b *testing.B, img *image.RGBA, quality int) {
 	sc := &ScreenCapturer{}
 	b.ReportAllocs()
 	b.ResetTimer()
-	encodedBytes := 0
+	var lastFrame []byte
 	for b.Loop() {
 		frame, err := sc.encodeAdaptiveJPEG(img, quality)
 		if err != nil {
@@ -68,9 +69,27 @@ func benchmarkEncodeAdaptiveJPEG(b *testing.B, img *image.RGBA, quality int) {
 		if len(frame) == 0 {
 			b.Fatal("quadro vazio")
 		}
-		encodedBytes = len(frame)
+		lastFrame = frame
 	}
-	b.ReportMetric(float64(encodedBytes), "bytes/frame")
+	b.StopTimer()
+	decoded, _, err := image.Decode(bytes.NewReader(lastFrame))
+	if err != nil {
+		b.Fatal(err)
+	}
+	var squaredError uint64
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			r, g, blue, _ := decoded.At(x, y).RGBA()
+			i := y*img.Stride + x*4
+			dr := int64(r>>8) - int64(img.Pix[i])
+			dg := int64(g>>8) - int64(img.Pix[i+1])
+			db := int64(blue>>8) - int64(img.Pix[i+2])
+			squaredError += uint64(dr*dr + dg*dg + db*db)
+		}
+	}
+	pixels := img.Bounds().Dx() * img.Bounds().Dy() * 3
+	b.ReportMetric(float64(len(lastFrame)), "bytes/frame")
+	b.ReportMetric(float64(squaredError)/float64(pixels), "mse/rgb")
 }
 
 func BenchmarkEncodeAdaptiveJPEG(b *testing.B) {
